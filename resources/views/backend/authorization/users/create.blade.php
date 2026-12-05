@@ -40,7 +40,7 @@
                                         <label class="font-weight-bold text-dark">Password <span class="text-danger">*</span></label>
                                         <input type="password" class="form-control" name="password" required placeholder="Account Password" style="border-radius: 8px;">
                                     </div>
-                                    <div class="form-group col-md-6">
+                                    <div class="form-group col-md-4">
                                         <label class="font-weight-bold text-dark">Role & Permission Group <span class="text-danger">*</span></label>
                                         <select id="userRoleSelect" class="form-control select2" name="user_role" required style="border-radius: 8px;">
                                             <option value="">-- Select Role --</option>
@@ -51,12 +51,16 @@
                                             @endforeach
                                         </select>
                                     </div>
-                                    <div class="form-group col-md-6">
+                                    <div class="form-group col-md-4">
                                         <label class="font-weight-bold text-dark">Status</label>
                                         <select class="form-control" name="status" style="border-radius: 8px;">
                                             <option value="1" selected>Active</option>
                                             <option value="0">Inactive</option>
                                         </select>
+                                    </div>
+                                    <div class="form-group col-md-4">
+                                        <label class="font-weight-bold text-dark" for="cvr_number">Company CVR Number</label>
+                                        <input type="text" id="cvr_number" class="form-control" name="cvr_number" value="{{ old('cvr_number') }}" placeholder="e.g. DK-12345678" style="border-radius: 8px;">
                                     </div>
                                     <div class="form-group col-md-12">
                                         <label class="font-weight-bold text-dark">Profile Image</label>

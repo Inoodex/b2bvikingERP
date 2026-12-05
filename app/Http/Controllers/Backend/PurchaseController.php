@@ -70,6 +70,7 @@ class PurchaseController extends Controller
 
         $pricingRules = PricingRule::where('status', 1)->orderByDesc('is_default')->orderBy('name')->get();
         $defaultPricingRuleId = optional($pricingRules->firstWhere('is_default', true))->id;
+        $taxes = \App\Models\Tax::where('status', 1)->orderByDesc('is_default')->orderBy('name')->get();
         
         // Fetch Bookings (Only those not fully purchased? For now, only 'pending' bookings)
         $bookings = Booking::with('vendor')
@@ -90,7 +91,7 @@ class PurchaseController extends Controller
             $selectedIds = explode(',', $request->ids);
         }
 
-        return view('backend.purchase.create', compact('vendors', 'categories', 'productTypes', 'products', 'bookings', 'pricingRules', 'defaultPricingRuleId', 'selectedIds'));
+        return view('backend.purchase.create', compact('vendors', 'categories', 'productTypes', 'products', 'bookings', 'pricingRules', 'defaultPricingRuleId', 'selectedIds', 'taxes'));
     }
 
     public function getBookingDetails(Request $request) {
@@ -185,13 +186,20 @@ class PurchaseController extends Controller
                 $rule = PricingRule::where('status', 1)->find($request->pricing_rule_id);
             }
 
+            $pricingTaxService = app(\App\Services\ProductPricingTaxService::class);
+
             foreach ($request->items as $item) {
                 $qty = $item['qty'] > 0 ? $item['qty'] : 1;
-                // Get cost breakdown components (these are in system currency)
-                // Raw material cost acts as the base cost (includes converted vendor cost)
-                $rawMaterial = ($item['raw_material_cost'] ?? 0);
-                $tax = ($item['tax_cost'] ?? 0);
-                $transport = ($item['transport_cost'] ?? 0);
+                $rawMaterial = max(0, (float) ($item['raw_material_cost'] ?? 0));
+                $taxConfig = $pricingTaxService->normalizeTaxInput(
+                    $rawMaterial,
+                    $item['tax_type'] ?? null,
+                    isset($item['tax_rate']) && $item['tax_rate'] !== '' ? (float) $item['tax_rate'] : null,
+                    isset($item['tax_cost']) && $item['tax_cost'] !== '' ? (float) $item['tax_cost'] : null,
+                    !empty($item['tax_id']) ? (int) $item['tax_id'] : null
+                );
+                $tax = $taxConfig['tax'];
+                $transport = max(0, (float) ($item['transport_cost'] ?? 0));
                 
                 // Landed cost (per unit) = rawMaterial + tax + transport
                 $itemUnitCost = $rawMaterial + $tax + $transport;
@@ -208,6 +216,9 @@ class PurchaseController extends Controller
                 $detail->unit_cost = $itemUnitCost;
                 $detail->unit_cost_vendor = $item['unit_cost'] ?? 0;
                 $detail->raw_material_cost = $rawMaterial;
+                $detail->tax_id = $taxConfig['tax_id'];
+                $detail->tax_type = $taxConfig['tax_type'];
+                $detail->tax_rate = $taxConfig['tax_rate'];
                 $detail->tax_cost = $tax;
                 $detail->transport_cost = $transport;
                 $detail->total = $subTotal;
@@ -226,6 +237,9 @@ class PurchaseController extends Controller
                 if (empty($product->purchase_price) || $product->purchase_price <= 0) {
                     $product->purchase_price = $itemUnitCost;
                     $product->raw_material_cost = $rawMaterial;
+                    $product->tax_id = $taxConfig['tax_id'];
+                    $product->tax_type = $taxConfig['tax_type'];
+                    $product->tax_rate = $taxConfig['tax_rate'];
                     $product->tax = $tax;
                     $product->transport_cost = $transport;
                     

@@ -52,56 +52,32 @@ class OrderController extends Controller
     /**
      * View PI invoice (HTML) for authenticated user.
      */
-    public function piInvoice(Order $order)
+    public function piInvoice(Order $order, \App\Services\OrderPiInvoiceService $piService)
     {
         abort_if((int) $order->user_id !== (int) Auth::id(), 403);
 
-        $order->load([
-            'items.product.category',
-            'items.product.subCategory',
-            'items.product.childCategory',
-            'items.product.brand',
-            'items.product.vendor',
-            'items.product.unit',
-            'items.product.productType',
-            'items.variant.color',
-            'items.variant.size',
-            'user',
-        ]);
+        $data = $piService->prepareViewData($order, reconcile: false, forPdf: false);
+        $data['isFrontend'] = true;
+        $data['backUrl'] = route('orders.show', $order->id);
+        $data['downloadUrl'] = route('orders.pi-invoice.download', $order->id);
 
-        $settings = GeneralSetting::first();
-        $piInfo = PiInfoSupport::prepare($order->pi_info, $order->items, 'quantity');
-        $piTotals = PiInfoSupport::summarize($piInfo);
-        $hasSavedPiInfo = PiInfoSupport::hasContent($order->pi_info);
-
-        return view('backend.orders.pi_invoice', [
-            'order' => $order,
-            'settings' => $settings,
-            'piInfo' => $piInfo,
-            'piTotals' => $piTotals,
-            'hasSavedPiInfo' => $hasSavedPiInfo,
-            'isFrontend' => true,
-            'backUrl' => route('orders.show', $order->id),
-            'downloadUrl' => route('orders.pi-invoice.download', $order->id),
-        ]);
+        return view('backend.orders.pi_invoice', $data);
     }
 
     /**
      * Download PI invoice (PDF) for authenticated user.
      */
-    public function downloadPiInvoice(Order $order)
+    public function downloadPiInvoice(Order $order, \App\Services\OrderPiInvoiceService $piService)
     {
         abort_if((int) $order->user_id !== (int) Auth::id(), 403);
 
-        $path = 'invoices/pi-invoice-' . $order->order_no . '.pdf';
-        
-        if (\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
-            return \Illuminate\Support\Facades\Storage::disk('public')->download($path);
+        $path = $piService->getStoragePath($order);
+
+        if (!\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
+            $piService->generateAndStorePdf($order);
         }
 
-        \App\Jobs\GeneratePdfJob::dispatch($order->id, 'pi_invoice', Auth::id());
-
-        return redirect()->back()->with('success', 'PI Invoice generation has been queued. Please refresh the page and download again when ready.');
+        return \Illuminate\Support\Facades\Storage::disk('public')->download($path);
     }
 
     /**

@@ -108,11 +108,12 @@ Route::middleware('auth')->group(function () {
 
     // Sample file download route (public)
     Route::get('/sample/{filename}', function ($filename) {
-        $path = 'sample/'.$filename;
-        if (Storage::disk('public')->exists($path)) {
+        $safeFilename = basename((string) $filename);
+        $path = 'sample/' . $safeFilename;
+        if ($safeFilename !== '' && Storage::disk('public')->exists($path)) {
             $file = Storage::disk('public')->path($path);
 
-            return response()->download($file, $filename);
+            return response()->download($file, $safeFilename);
         }
         abort(404);
     })->name('admin.products.sample.download');
@@ -311,6 +312,7 @@ Route::middleware('auth')->group(function () {
             Route::put('products/change-status', 'changeStatus')->name('products.change-status');
             Route::get('products/import', 'importView')->name('products.import.view');
             Route::post('products/import/preview', 'importPreview')->name('products.import.preview');
+            Route::post('products/import/cancel', 'importCancel')->name('products.import.cancel');
             Route::post('products/import', 'importStore')->name('products.import.store');
             Route::get('products/announcement', 'announcementIndex')->name('products.announcement.index');
             Route::post('products/announcement/send', 'sendAnnouncement')->name('products.announcement.send');

@@ -14,6 +14,12 @@ class PurchaseDetail extends Model
         'variant_id',
         'qty',
         'unit_cost',
+        'raw_material_cost',
+        'tax_id',
+        'tax_type',
+        'tax_rate',
+        'tax_cost',
+        'transport_cost',
         'landed_cost',
         'total',
         'variant_info'

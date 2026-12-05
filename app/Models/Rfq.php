@@ -16,6 +16,7 @@ class Rfq extends Model
         'source_type',
         'source_id',
         'due_date',
+        'specification',
         'status',
     ];
 

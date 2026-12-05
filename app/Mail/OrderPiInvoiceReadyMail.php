@@ -4,13 +4,14 @@ namespace App\Mail;
 
 use App\Models\GeneralSetting;
 use App\Models\Order;
-use Barryvdh\DomPDF\Facade\Pdf;
+use App\Services\OrderPiInvoiceService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Storage;
 
 class OrderPiInvoiceReadyMail extends Mailable
 {
@@ -34,7 +35,7 @@ class OrderPiInvoiceReadyMail extends Mailable
             'items.product.productType',
             'items.variant.color',
             'items.variant.size',
-            'user',
+            'user.company',
         ]);
 
         $this->settings = GeneralSetting::first() ?? new GeneralSetting();
@@ -77,19 +78,18 @@ class OrderPiInvoiceReadyMail extends Mailable
             return [];
         }
 
-        $pdf = Pdf::setOption([
-            'isHtml5ParserEnabled' => true,
-            'isRemoteEnabled' => false,
-            'defaultFont' => 'sans-serif',
-        ])->loadView('backend.orders.print_pdf', [
-            'order' => $this->order,
-            'settings' => $this->settings,
-        ]);
+        $piService = app(OrderPiInvoiceService::class);
+        $path = $piService->getStoragePath($this->order);
+
+        if (!Storage::disk('public')->exists($path)) {
+            $piService->generateAndStorePdf($this->order);
+        }
 
         $filename = 'pi-invoice-' . $this->order->order_no . '.pdf';
 
         return [
-            Attachment::fromData(fn () => $pdf->output(), $filename)
+            Attachment::fromStorageDisk('public', $path)
+                ->as($filename)
                 ->withMime('application/pdf'),
         ];
     }

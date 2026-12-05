@@ -16,6 +16,15 @@ class CheckoutTaxResolver
 
         $productTax = $this->resolveProductTax($product);
         if ($productTax !== null) {
+            if ($productTax['type'] === 'exempt') {
+                return [
+                    'source' => 'exempt',
+                    'type' => 'exempt',
+                    'value' => 0.0,
+                    'amount' => 0.0,
+                ];
+            }
+
             return [
                 'source' => 'product',
                 'type' => $productTax['type'],
@@ -75,6 +84,13 @@ class CheckoutTaxResolver
         // Future-ready: when product VAT fields are added, resolver will use them automatically.
         $type = data_get($product, 'vat_type');
         $value = data_get($product, 'vat_value');
+
+        if (strtolower((string) $type) === 'exempt') {
+            return [
+                'type' => 'exempt',
+                'value' => 0.0,
+            ];
+        }
 
         if (($type === null || $type === '') && ($value === null || $value === '')) {
             $type = data_get($product, 'tax_type');

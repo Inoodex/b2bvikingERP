@@ -136,62 +136,7 @@ class GeneratePdfJob implements ShouldQueue
 
     private function generatePiInvoice(Order $order, $settings)
     {
-        $order->load([
-            'items.product.category',
-            'items.product.subCategory',
-            'items.product.childCategory',
-            'items.product.brand',
-            'items.product.vendor',
-            'items.product.unit',
-            'items.product.productType',
-            'items.variant.color',
-            'items.variant.size',
-            'user',
-        ]);
-        
-        $issuedItems = $this->getIssuedItems($order);
-        $itemCount = $issuedItems->count();
-
-        $piInfo = PiInfoSupport::prepare($order->pi_info, $issuedItems, 'quantity');
-        
-        // Optimize images in PI Info blocks for faster PDF rendering
-        if (isset($piInfo['blocks']) && is_array($piInfo['blocks'])) {
-            foreach ($piInfo['blocks'] as &$block) {
-                if (!empty($block['image'])) {
-                    // $block['optimized_image'] = PdfImageHelper::optimize($block['image'], 80, 80);
-                    $block['optimized_image'] = PdfImageHelper::optimize($block['image'], 400, 400, 95);
-                }
-            }
-        }
-
-        $piTotals = PiInfoSupport::summarize($piInfo);
-        $hasSavedPiInfo = PiInfoSupport::hasContent($order->pi_info);
-
-        $logoPath = optional($settings)->site_logo ?: 'uploads/logo.png';
-       // $settings->optimized_logo = PdfImageHelper::optimize($logoPath, 160, 40);
-       $settings->optimized_logo = PdfImageHelper::optimize($logoPath, 480, 400, 95);
-
-        // \Illuminate\Support\Facades\Log::info("GeneratePdfJob: Processing {$itemCount} items for PI Invoice Order #{$order->order_no}");
-        $processed = 0;
-        foreach ($issuedItems as $item) {
-            // $item->optimized_image = PdfImageHelper::optimize($item->product_image, 80, 80);
-            $item->optimized_image = PdfImageHelper::optimize($item->product_image, 400, 400, 95);
-            $processed++;
-            if ($processed % 500 === 0) {
-                // \Illuminate\Support\Facades\Log::info("GeneratePdfJob: Processed {$processed}/{$itemCount} items for PI Invoice Order #{$order->order_no}");
-            }
-        }
-        // \Illuminate\Support\Facades\Log::info("GeneratePdfJob: Rendering DOMPDF for PI Invoice Order #{$order->order_no}...");
-
-        $pdf = Pdf::setOption([
-            'isHtml5ParserEnabled' => true,
-            'isRemoteEnabled' => false,
-            'defaultFont' => 'sans-serif',
-            'enable_remote' => false,
-        ])->loadView('backend.orders.pi_invoice', compact('order', 'settings', 'piInfo', 'piTotals', 'hasSavedPiInfo', 'itemCount', 'issuedItems') + ['isPdf' => true]);
-
-        $path = 'invoices/pi-invoice-' . $order->order_no . '.pdf';
-        Storage::disk('public')->put($path, $pdf->output());
+        app(\App\Services\OrderPiInvoiceService::class)->generateAndStorePdf($order);
     }
 
     private function generateCustomerInvoice(Order $order, $settings)

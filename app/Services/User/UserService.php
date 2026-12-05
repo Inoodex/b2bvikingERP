@@ -22,6 +22,7 @@ class UserService
             'name' => $data['name'],
             'email' => $data['email'],
             'phone' => $data['phone'] ?? null,
+            'cvr_number' => $data['cvr_number'] ?? null,
             'password' => Hash::make($data['password']),
             'image' => $imagePath,
             'status' => $data['status'],
@@ -56,6 +57,7 @@ class UserService
         $user->name = $data['name'];
         $user->email = $data['email'];
         $user->phone = $data['phone'] ?? null;
+        $user->cvr_number = $data['cvr_number'] ?? null;
         $user->status = $data['status'];
         $user->role_id = $data['user_role'];
         $user->company_id = $data['company_id'] ?? null;
