@@ -729,6 +729,16 @@ class ProductController extends Controller implements HasMiddleware
     }
 
     /**
+     * Clean up temporary spreadsheet when admin cancels import preview.
+     */
+    public function importCancel(Request $request, ProductImportService $importService)
+    {
+        $importService->cleanupTemp($request->input('temp_path'));
+
+        return response()->json(['success' => true]);
+    }
+
+    /**
      * Manual product announcement page (admin only).
      */
     public function announcementIndex(ProductAnnouncementDataTable $dataTable)

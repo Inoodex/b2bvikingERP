@@ -18,6 +18,7 @@ use App\Models\StockLedger;
 use App\Services\ProductPricingTaxService;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -77,7 +78,7 @@ class ProductsImport
         }
 
         if (in_array($extension, ['xlsx', 'xls'])) {
-            $data = $this->getPreviewExcel($filePath);
+            $data = $this->getPreviewExcel($filePath, $originalName);
             // Log::info('Excel Preview generated. Headers count: ' . count($data['headers']) . ', Data rows: ' . count($data['data']));
             return $data;
         }
@@ -104,10 +105,7 @@ class ProductsImport
             $rowWithPadding = array_pad(array_slice($row, 0, $headerCount), $headerCount, '');
 
             if ($imageColIndex !== -1 && !empty($rowWithPadding[$imageColIndex])) {
-                $imageVal = trim((string) $rowWithPadding[$imageColIndex]);
-                if (!filter_var($imageVal, FILTER_VALIDATE_URL) && file_exists($imageVal)) {
-                    $rowWithPadding[$imageColIndex] = $this->convertToBase64($imageVal);
-                }
+                $rowWithPadding[$imageColIndex] = $this->resolvePreviewImageValue((string) $rowWithPadding[$imageColIndex]);
             }
 
             $data[] = $rowWithPadding;
@@ -195,7 +193,7 @@ class ProductsImport
         }
     }
 
-    private function getPreviewExcel($filePath)
+    private function getPreviewExcel($filePath, ?string $originalName = null)
     {
         $parsed = $this->parseSpreadsheetViaPhpSpreadsheet($filePath, 1000);
         $headers = $parsed['headers'];
@@ -209,8 +207,13 @@ class ProductsImport
             }
         }
 
-        if ($imageColIndex !== -1 && empty($this->embeddedImages) && strtolower((string) pathinfo($filePath, PATHINFO_EXTENSION)) === 'xlsx') {
-            $this->embeddedImages = $this->extractImagesFromExcel($filePath);
+        $extension = $originalName
+            ? strtolower(pathinfo($originalName, PATHINFO_EXTENSION))
+            : strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+
+        // Encode embedded images strictly in-memory for preview so storage stays clean before Confirm Import
+        if ($imageColIndex !== -1 && empty($this->embeddedImages) && $extension === 'xlsx') {
+            $this->embeddedImages = $this->extractImagesFromExcel($filePath, false);
         }
 
         $data = [];
@@ -219,20 +222,17 @@ class ProductsImport
             $excelRowNum = $rowEntry['row_number'];
 
             if ($imageColIndex !== -1) {
-                if (empty($rowData[$imageColIndex]) || !filter_var($rowData[$imageColIndex], FILTER_VALIDATE_URL)) {
-                    $colLetter = $this->indexToColumnLetter($imageColIndex);
-                    $coordinate = $colLetter . $excelRowNum;
-                    if (isset($this->embeddedImages[$coordinate])) {
-                        $imgPath = Storage::disk('public')->path($this->embeddedImages[$coordinate]);
-                        if (file_exists($imgPath)) {
-                            $rowData[$imageColIndex] = $this->convertToBase64($imgPath);
-                        }
-                    }
-                } elseif (!filter_var($rowData[$imageColIndex], FILTER_VALIDATE_URL) && !str_starts_with($rowData[$imageColIndex], 'data:')) {
-                    $fullPath = @Storage::disk('public')->path($rowData[$imageColIndex]);
-                    if ($fullPath && file_exists($fullPath)) {
-                        $rowData[$imageColIndex] = $this->convertToBase64($fullPath);
-                    }
+                $cellVal = trim((string) ($rowData[$imageColIndex] ?? ''));
+                $colLetter = $this->indexToColumnLetter($imageColIndex);
+                $coordinate = $colLetter . $excelRowNum;
+                $dispKey = $this->extractDispImgKey($cellVal);
+
+                if (isset($this->embeddedImages[$coordinate]) && ($cellVal === '' || !filter_var($cellVal, FILTER_VALIDATE_URL))) {
+                    $rowData[$imageColIndex] = $this->embeddedImages[$coordinate];
+                } elseif ($dispKey !== null && isset($this->embeddedImages[$dispKey])) {
+                    $rowData[$imageColIndex] = $this->embeddedImages[$dispKey];
+                } elseif ($cellVal !== '') {
+                    $rowData[$imageColIndex] = $this->resolvePreviewImageValue($cellVal);
                 }
             }
 
@@ -243,6 +243,47 @@ class ProductsImport
             'headers' => $headers,
             'data' => $data,
         ];
+    }
+
+    /**
+     * Resolve local, storage, public, or remote image references for import preview display.
+     */
+    private function resolvePreviewImageValue(string $imageVal): string
+    {
+        $trimmed = trim($imageVal);
+        if ($trimmed === '' || filter_var($trimmed, FILTER_VALIDATE_URL) || str_starts_with($trimmed, 'data:')) {
+            return $trimmed;
+        }
+
+        $candidates = [
+            $trimmed,
+            Storage::disk('public')->path(ltrim($trimmed, '/')),
+            public_path(ltrim($trimmed, '/')),
+        ];
+
+        foreach ($candidates as $candidate) {
+            if ($candidate && file_exists($candidate) && is_file($candidate)) {
+                return $this->convertToBase64($candidate);
+            }
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * Extract WPS/Office DISPIMG("ID_...", 1) image identifier if present.
+     */
+    private function extractDispImgKey(?string $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (preg_match('/DISPIMG\("([^"]+)"/i', $value, $matches)) {
+            return $matches[1];
+        }
+
+        return null;
     }
 
     /**
@@ -1398,31 +1439,49 @@ class ProductsImport
     private function handleImage($imageValue, $coordinate = null)
     {
         try {
+            $imageValueStr = trim((string) ($imageValue ?? ''));
+            $dispKey = $this->extractDispImgKey($imageValueStr);
+
+            if ($dispKey !== null && isset($this->embeddedImages[$dispKey])) {
+                return $this->embeddedImages[$dispKey];
+            }
+
             // If coordinate is provided, check embedded images map first
             if ($coordinate && isset($this->embeddedImages[$coordinate])) {
                 return $this->embeddedImages[$coordinate];
             }
 
-            // যদি URL হয়
-            if (filter_var($imageValue, FILTER_VALIDATE_URL)) {
-                return $this->downloadImage($imageValue);
+            if ($imageValueStr === '') {
+                return null;
             }
-            
-            // যদি local file path হয়
-            if (file_exists($imageValue) && is_file($imageValue)) {
-                $filename = 'product_' . uniqid() . '.' . File::extension($imageValue);
+
+            // If URL
+            if (filter_var($imageValueStr, FILTER_VALIDATE_URL)) {
+                return $this->downloadImage($imageValueStr);
+            }
+
+            // Reuse existing file path on public storage disk if present
+            $storageRelative = ltrim($imageValueStr, '/');
+            if (Storage::disk('public')->exists($storageRelative)) {
+                return $storageRelative;
+            }
+
+            // Local server file path
+            if (file_exists($imageValueStr) && is_file($imageValueStr)) {
+                $ext = strtolower(File::extension($imageValueStr) ?: 'jpg');
+                $filename = 'product_' . uniqid() . '.' . $ext;
                 $path = 'uploads/products/' . $filename;
-                
+
                 if (!Storage::disk('public')->exists('uploads/products')) {
                     Storage::disk('public')->makeDirectory('uploads/products');
                 }
-                
-                Storage::disk('public')->put($path, File::get($imageValue));
+
+                Storage::disk('public')->put($path, File::get($imageValueStr));
                 return $path;
             }
 
             return null;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('Image Handle Error: ' . $e->getMessage());
             return null;
         }
@@ -1431,22 +1490,45 @@ class ProductsImport
     private function downloadImage($url)
     {
         try {
-            $contents = file_get_contents($url);
-            if ($contents) {
-                $ext = pathinfo($url, PATHINFO_EXTENSION) ?: 'jpg';
-                $filename = 'product_' . time() . '_' . uniqid() . '.' . $ext;
-                $path = 'uploads/products/' . $filename;
-                
-                if (!Storage::disk('public')->exists('uploads/products')) {
-                    Storage::disk('public')->makeDirectory('uploads/products');
-                }
-                
-                Storage::disk('public')->put($path, $contents);
-                return $path;
+            $response = Http::timeout(8)
+                ->withHeaders(['User-Agent' => 'B2BVikingERP-Importer/1.0'])
+                ->get($url);
+
+            if (!$response->successful()) {
+                return null;
             }
 
-            return null;
-        } catch (\Exception $e) {
+            $contents = $response->body();
+            if ($contents === '' || strlen($contents) > 10 * 1024 * 1024) {
+                return null;
+            }
+
+            // Reject HTML error pages or non-image payloads
+            $imageInfo = @getimagesizefromstring($contents);
+            if ($imageInfo === false || empty($imageInfo['mime']) || !str_starts_with((string) $imageInfo['mime'], 'image/')) {
+                return null;
+            }
+
+            $mimeToExt = [
+                'image/jpeg' => 'jpg',
+                'image/png' => 'png',
+                'image/gif' => 'gif',
+                'image/webp' => 'webp',
+                'image/bmp' => 'bmp',
+            ];
+            $urlExt = strtolower((string) pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
+            $ext = $mimeToExt[$imageInfo['mime']] ?? ($urlExt !== '' ? $urlExt : 'jpg');
+
+            $filename = 'product_' . time() . '_' . uniqid() . '.' . $ext;
+            $path = 'uploads/products/' . $filename;
+
+            if (!Storage::disk('public')->exists('uploads/products')) {
+                Storage::disk('public')->makeDirectory('uploads/products');
+            }
+
+            Storage::disk('public')->put($path, $contents);
+            return $path;
+        } catch (\Throwable $e) {
             Log::error('Image Download Error: ' . $e->getMessage());
             return null;
         }
@@ -1455,15 +1537,34 @@ class ProductsImport
     private function convertToBase64($filePath)
     {
         try {
-            if (file_exists($filePath)) {
-                $type = pathinfo($filePath, PATHINFO_EXTENSION);
+            if (file_exists($filePath) && is_file($filePath)) {
+                $ext = pathinfo($filePath, PATHINFO_EXTENSION);
                 $data = file_get_contents($filePath);
-                return 'data:image/' . $type . ';base64,' . base64_encode($data);
+                if ($data !== false) {
+                    return $this->encodeImageToDataUri($data, $ext);
+                }
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('Base64 Conversion Error: ' . $e->getMessage());
         }
         return $filePath;
+    }
+
+    private function encodeImageToDataUri(string $contents, string $ext): string
+    {
+        $normalizedExt = strtolower(trim($ext));
+        $mimeMap = [
+            'jpg' => 'jpeg',
+            'jpeg' => 'jpeg',
+            'png' => 'png',
+            'gif' => 'gif',
+            'webp' => 'webp',
+            'bmp' => 'bmp',
+            'svg' => 'svg+xml',
+        ];
+        $mime = $mimeMap[$normalizedExt] ?? ($normalizedExt !== '' ? $normalizedExt : 'jpeg');
+
+        return 'data:image/' . $mime . ';base64,' . base64_encode($contents);
     }
 
     private function columnLetterToIndex($column)
@@ -1487,75 +1588,259 @@ class ProductsImport
         return $letter;
     }
 
-    private function extractImagesFromExcel($filePath)
+    private function extractImagesFromExcel($filePath, bool $persistToStorage = true)
     {
         $images = [];
         $zip = new ZipArchive();
-        if ($zip->open($filePath) === TRUE) {
-            // 1. Get drawing relationships to find image IDs to file paths
-            $drawingRels = [];
-            if ($zip->locateName('xl/drawings/_rels/drawing1.xml.rels')) {
-                $relsXml = simplexml_load_string($zip->getFromName('xl/drawings/_rels/drawing1.xml.rels'));
-                foreach ($relsXml->Relationship as $rel) {
-                    $drawingRels[(string)$rel['Id']] = (string)$rel['Target'];
-                }
+        if ($zip->open($filePath) !== true) {
+            return $images;
+        }
+
+        try {
+            $this->extractDrawingImagesFromZip($zip, $persistToStorage, $images);
+            $this->extractRichDataCellImagesFromZip($zip, $persistToStorage, $images);
+            $this->extractDispImgCellImagesFromZip($zip, $persistToStorage, $images);
+        } finally {
+            $zip->close();
+        }
+
+        return $images;
+    }
+
+    /**
+     * Store extracted binary image to public storage or return in-memory Data URI for preview.
+     */
+    private function persistOrEncodeExtractedImage(string $contents, string $ext, bool $persistToStorage): string
+    {
+        $safeExt = strtolower(trim($ext)) ?: 'png';
+        if (!$persistToStorage) {
+            return $this->encodeImageToDataUri($contents, $safeExt);
+        }
+
+        $filename = 'excel_product_' . time() . '_' . uniqid() . '.' . $safeExt;
+        $savePath = 'uploads/products/' . $filename;
+
+        if (!Storage::disk('public')->exists('uploads/products')) {
+            Storage::disk('public')->makeDirectory('uploads/products');
+        }
+
+        Storage::disk('public')->put($savePath, $contents);
+        return $savePath;
+    }
+
+    /**
+     * Resolve relative ZIP relationship targets such as ../media/image1.png into xl/... paths.
+     */
+    private function resolveZipTargetPath(string $baseDir, string $target): string
+    {
+        $combined = ltrim($baseDir, '/') !== ''
+            ? rtrim($baseDir, '/') . '/' . $target
+            : $target;
+        $parts = [];
+        foreach (explode('/', str_replace('\\', '/', $combined)) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                array_pop($parts);
+                continue;
+            }
+            $parts[] = $segment;
+        }
+
+        return implode('/', $parts);
+    }
+
+    /**
+     * Safely load an XML entry from a ZIP archive without falling into SimpleXMLElement boolean traps.
+     */
+    private function loadZipXml(ZipArchive $zip, string $entry): ?\SimpleXMLElement
+    {
+        if ($zip->locateName($entry) === false) {
+            return null;
+        }
+
+        $raw = $zip->getFromName($entry);
+        if (!is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $xml = @simplexml_load_string($raw);
+
+        return $xml instanceof \SimpleXMLElement ? $xml : null;
+    }
+
+    /**
+     * Parse relationships XML file into rId => resolved zip path map.
+     *
+     * @return array<string, string>
+     */
+    private function parseZipRelsMap(ZipArchive $zip, string $relsPath, string $baseDir): array
+    {
+        $map = [];
+        $xml = $this->loadZipXml($zip, $relsPath);
+        if ($xml === null) {
+            return $map;
+        }
+
+        foreach ($xml->Relationship as $rel) {
+            $id = (string) $rel['Id'];
+            $target = (string) $rel['Target'];
+            if ($id !== '' && $target !== '') {
+                $map[$id] = $this->resolveZipTargetPath($baseDir, $target);
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Extract traditional floating pictures from all xl/drawings/drawing*.xml files.
+     *
+     * @param array<string, string> $images
+     */
+    private function extractDrawingImagesFromZip(ZipArchive $zip, bool $persistToStorage, array &$images): void
+    {
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = $zip->getNameIndex($i);
+            if (!is_string($name) || !preg_match('#^xl/drawings/(drawing\d+\.xml)$#', $name, $match)) {
+                continue;
             }
 
-            // 2. Get drawing XML to find anchor coordinates and their image IDs
-            if ($zip->locateName('xl/drawings/drawing1.xml')) {
-                $drawingXml = simplexml_load_string($zip->getFromName('xl/drawings/drawing1.xml'));
-                // Register namespaces for xdr
-                $drawingXml->registerXPathNamespace('xdr', 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
-                $drawingXml->registerXPathNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+            $relsPath = 'xl/drawings/_rels/' . $match[1] . '.rels';
+            $drawingRels = $this->parseZipRelsMap($zip, $relsPath, 'xl/drawings');
+            $drawingXml = $this->loadZipXml($zip, $name);
+            if ($drawingXml === null) {
+                continue;
+            }
 
-                foreach (['twoCellAnchor', 'oneCellAnchor'] as $anchorType) {
-                    foreach ($drawingXml->xpath('//xdr:' . $anchorType) as $anchor) {
-                        try {
-                            $xdr = $anchor->children('http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
-                            if (!$xdr->from) continue;
-                            
-                            $col = (int)$xdr->from->col;
-                            $row = (int)$xdr->from->row;
-                            $colLetter = $this->indexToColumnLetter($col);
-                            $coordinate = $colLetter . ($row + 1);
+            $drawingXml->registerXPathNamespace('xdr', 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
+            $drawingXml->registerXPathNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
 
-                            // Get blip ID
-                            $blipId = null;
-                            $a = $anchor->xpath('.//a:blip');
-                            if (!empty($a)) {
-                                $blipId = (string)$a[0]->attributes('r', true)->embed;
-                            }
-
-                            if ($blipId && isset($drawingRels[$blipId])) {
-                                $targetPath = $drawingRels[$blipId];
-                                if (strpos($targetPath, '../') === 0) {
-                                    $targetPath = 'xl/' . str_replace('../', '', $targetPath);
-                                }
-
-                                if ($zip->locateName($targetPath)) {
-                                    $contents = $zip->getFromName($targetPath);
-                                    $ext = pathinfo($targetPath, PATHINFO_EXTENSION);
-                                    $filename = 'excel_product_' . time() . '_' . uniqid() . '.' . $ext;
-                                    $savePath = 'uploads/products/' . $filename;
-
-                                    if (!Storage::disk('public')->exists('uploads/products')) {
-                                        Storage::disk('public')->makeDirectory('uploads/products');
-                                    }
-
-                                    Storage::disk('public')->put($savePath, $contents);
-                                    $images[$coordinate] = $savePath;
-                                    // Log::info("Extracted {$anchorType} image for cell {$coordinate}: {$savePath}");
-                                }
-                            }
-                        } catch (\Exception $e) {
-                            Log::error("Error processing {$anchorType}: " . $e->getMessage());
+            foreach (['twoCellAnchor', 'oneCellAnchor'] as $anchorType) {
+                $anchors = $drawingXml->xpath('//xdr:' . $anchorType) ?: [];
+                foreach ($anchors as $anchor) {
+                    try {
+                        $xdr = $anchor->children('http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
+                        if (!isset($xdr->from)) {
+                            continue;
                         }
+
+                        $col = (int) $xdr->from->col;
+                        $row = (int) $xdr->from->row;
+                        $coordinate = $this->indexToColumnLetter($col) . ($row + 1);
+
+                        $a = $anchor->xpath('.//a:blip');
+                        if (empty($a)) {
+                            continue;
+                        }
+                        $blipId = (string) $a[0]->attributes('r', true)->embed;
+                        if (!$blipId || !isset($drawingRels[$blipId])) {
+                            continue;
+                        }
+
+                        $targetPath = $drawingRels[$blipId];
+                        if ($zip->locateName($targetPath) !== false) {
+                            $contents = (string) $zip->getFromName($targetPath);
+                            $ext = pathinfo($targetPath, PATHINFO_EXTENSION);
+                            $images[$coordinate] = $this->persistOrEncodeExtractedImage($contents, $ext, $persistToStorage);
+                        }
+                    } catch (\Throwable $e) {
+                        Log::error("Error processing {$anchorType}: " . $e->getMessage());
                     }
                 }
             }
-            $zip->close();
         }
-        return $images;
+    }
+
+    /**
+     * Extract modern Microsoft 365 "Place in Cell" images (RichData + valueMetadata).
+     *
+     * @param array<string, string> $images
+     */
+    private function extractRichDataCellImagesFromZip(ZipArchive $zip, bool $persistToStorage, array &$images): void
+    {
+        $relTargets = $this->parseZipRelsMap($zip, 'xl/richData/_rels/richValueRel.xml.rels', 'xl/richData');
+        if (empty($relTargets)) {
+            return;
+        }
+
+        $richRelXml = $this->loadZipXml($zip, 'xl/richData/richValueRel.xml');
+        $richValXml = $this->loadZipXml($zip, 'xl/richData/rdrichvalue.xml');
+        $metadataXml = $this->loadZipXml($zip, 'xl/metadata.xml');
+        $sheetXml = $this->loadZipXml($zip, 'xl/worksheets/sheet1.xml');
+        if ($richRelXml === null || $richValXml === null || $metadataXml === null || $sheetXml === null) {
+            return;
+        }
+
+        $relIndexToPath = [];
+        foreach ($richRelXml->rel as $relNode) {
+            $attrs = $relNode->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+            $rId = (string) ($attrs['id'] ?? $relNode['id'] ?? '');
+            $relIndexToPath[] = $relTargets[$rId] ?? null;
+        }
+
+        $rvIndexToPath = [];
+        foreach ($richValXml->rv as $rv) {
+            $firstVal = isset($rv->v[0]) ? (int) $rv->v[0] : -1;
+            $rvIndexToPath[] = $relIndexToPath[$firstVal] ?? null;
+        }
+
+        $vmIndexToRv = [];
+        if (isset($metadataXml->valueMetadata->bk)) {
+            foreach ($metadataXml->valueMetadata->bk as $bk) {
+                $vAttr = isset($bk->rc['v']) ? (int) $bk->rc['v'] : -1;
+                $vmIndexToRv[] = $vAttr;
+            }
+        }
+
+        foreach ($sheetXml->xpath('//*[local-name()="c" and @vm]') ?: [] as $cell) {
+            $coord = (string) $cell['r'];
+            $vmIdx = (int) $cell['vm'] - 1; // 1-based vm attribute
+            if ($coord === '' || $vmIdx < 0 || !isset($vmIndexToRv[$vmIdx])) {
+                continue;
+            }
+            $rvIdx = $vmIndexToRv[$vmIdx];
+            $targetPath = $rvIndexToPath[$rvIdx] ?? null;
+            if ($targetPath && $zip->locateName($targetPath) !== false) {
+                $contents = (string) $zip->getFromName($targetPath);
+                $ext = pathinfo($targetPath, PATHINFO_EXTENSION);
+                $images[$coord] = $this->persistOrEncodeExtractedImage($contents, $ext, $persistToStorage);
+            }
+        }
+    }
+
+    /**
+     * Extract WPS/Office DISPIMG "Place in Cell" images from xl/cellimages.xml.
+     *
+     * @param array<string, string> $images
+     */
+    private function extractDispImgCellImagesFromZip(ZipArchive $zip, bool $persistToStorage, array &$images): void
+    {
+        $cellRels = $this->parseZipRelsMap($zip, 'xl/_rels/cellimages.xml.rels', 'xl');
+        $xml = $this->loadZipXml($zip, 'xl/cellimages.xml');
+        if ($xml === null || empty($cellRels)) {
+            return;
+        }
+
+        $xml->registerXPathNamespace('xdr', 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
+        $xml->registerXPathNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+
+        foreach ($xml->xpath('//*[local-name()="cellImage"]') ?: [] as $cellImage) {
+            $cNvPr = $cellImage->xpath('.//xdr:cNvPr');
+            $blip = $cellImage->xpath('.//a:blip');
+            if (empty($cNvPr) || empty($blip)) {
+                continue;
+            }
+            $imgId = (string) ($cNvPr[0]['name'] ?? '');
+            $rId = (string) $blip[0]->attributes('r', true)->embed;
+            if ($imgId !== '' && $rId !== '' && isset($cellRels[$rId]) && $zip->locateName($cellRels[$rId]) !== false) {
+                $targetPath = $cellRels[$rId];
+                $contents = (string) $zip->getFromName($targetPath);
+                $ext = pathinfo($targetPath, PATHINFO_EXTENSION);
+                $images[$imgId] = $this->persistOrEncodeExtractedImage($contents, $ext, $persistToStorage);
+            }
+        }
     }
     private function updateVariantStock($product, $productVariant, $qty)
     {

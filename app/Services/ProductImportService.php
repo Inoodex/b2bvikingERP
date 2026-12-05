@@ -54,9 +54,26 @@ class ProductImportService
             $importer = new ProductsImport();
             return $importer->import($fullPath, $originalName);
         } finally {
-            if ($tempPath && Storage::disk('public')->exists($tempPath)) {
-                Storage::disk('public')->delete($tempPath);
-            }
+            $this->cleanupTemp($tempPath);
+        }
+    }
+
+    /**
+     * Safely delete temporary import spreadsheet stored inside public/temp.
+     */
+    public function cleanupTemp(?string $tempPath): void
+    {
+        if (!$tempPath) {
+            return;
+        }
+
+        $normalized = ltrim(str_replace('\\', '/', trim($tempPath)), '/');
+        if (!str_starts_with($normalized, 'temp/') || str_contains($normalized, '..')) {
+            return;
+        }
+
+        if (Storage::disk('public')->exists($normalized)) {
+            Storage::disk('public')->delete($normalized);
         }
     }
 }

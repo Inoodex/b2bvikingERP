@@ -312,6 +312,7 @@ Route::middleware('auth')->group(function () {
             Route::put('products/change-status', 'changeStatus')->name('products.change-status');
             Route::get('products/import', 'importView')->name('products.import.view');
             Route::post('products/import/preview', 'importPreview')->name('products.import.preview');
+            Route::post('products/import/cancel', 'importCancel')->name('products.import.cancel');
             Route::post('products/import', 'importStore')->name('products.import.store');
             Route::get('products/announcement', 'announcementIndex')->name('products.announcement.index');
             Route::post('products/announcement/send', 'sendAnnouncement')->name('products.announcement.send');
