@@ -159,6 +159,17 @@
                 </div>
             </div>
 
+            @if(!empty($rfq->specification))
+                <div class="card border shadow-sm mb-4" style="border-left: 4px solid #3b82f6 !important;">
+                    <div class="card-body py-3">
+                        <h6 class="font-weight-bold text-dark mb-2">
+                            <i class="fas fa-clipboard-list text-primary mr-1"></i> Technical Specification / Notes
+                        </h6>
+                        <div class="text-muted" style="white-space: pre-line; font-size: 13.5px;">{{ $rfq->specification }}</div>
+                    </div>
+                </div>
+            @endif
+
             <!-- Summary KPI Stat Cards -->
             <div class="row mb-4">
                 <div class="col-lg-3 col-md-6 col-sm-6 col-12">

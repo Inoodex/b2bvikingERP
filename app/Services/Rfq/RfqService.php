@@ -17,6 +17,7 @@ class RfqService
                 'source_type' => $data['source_type'] ?? null,
                 'source_id' => $data['source_id'] ?? null,
                 'due_date' => $data['due_date'] ?? null,
+                'specification' => $data['specification'] ?? null,
                 'status' => 'open',
             ]);
 
@@ -66,6 +67,7 @@ class RfqService
                 'source_type' => $data['source_type'] ?? null,
                 'source_id' => $data['source_id'] ?? null,
                 'due_date' => $data['due_date'] ?? null,
+                'specification' => $data['specification'] ?? null,
             ]);
 
             // Re-sync items

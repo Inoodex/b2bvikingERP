@@ -257,9 +257,21 @@
                                         <td>100</td>
                                     </tr>
                                     <tr>
+                                        <td>tax_type</td>
+                                        <td><span class="badge bg-secondary">No</span></td>
+                                        <td>Product Tax Type (percent / flat)</td>
+                                        <td>percent</td>
+                                    </tr>
+                                    <tr>
+                                        <td>tax_rate</td>
+                                        <td><span class="badge bg-secondary">No</span></td>
+                                        <td>Product Tax Rate / Value</td>
+                                        <td>3</td>
+                                    </tr>
+                                    <tr>
                                         <td>tax</td>
                                         <td><span class="badge bg-secondary">No</span></td>
-                                        <td>Tax</td>
+                                        <td>Tax (used if tax_rate is empty)</td>
                                         <td>50</td>
                                     </tr>
                                     <tr>
@@ -277,7 +289,7 @@
                                     <tr>
                                         <td>vat_type</td>
                                         <td><span class="badge bg-secondary">No</span></td>
-                                        <td>Product VAT Type (flat / percent), empty = dynamic default</td>
+                                        <td>Product VAT Type (flat / percent / exempt = Without VAT), empty = dynamic default</td>
                                         <td>percent</td>
                                     </tr>
                                     <tr>
@@ -462,15 +474,18 @@
                     $('#loading-spinner').hide();
                     $('#confirm-import-btn').prop('disabled', false);
                     $('#cancel-preview-btn').show();
-                    alert(xhr.responseJSON.message || 'Import failed.');
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message)
+                        ? xhr.responseJSON.message
+                        : 'Import failed.';
+                    alert(msg);
                 }
             });
         });
 
         // File input validation
         $('#import_file_input').on('change', function() {
-            if (this.files[0] && this.files[0].size > 10 * 1024 * 1024) {
-                $('#file-error').text('File size must be less than 10MB');
+            if (this.files[0] && this.files[0].size > 200 * 1024 * 1024) {
+                $('#file-error').text('File size must be less than 200MB');
                 this.value = '';
             } else {
                 $('#file-error').text('');

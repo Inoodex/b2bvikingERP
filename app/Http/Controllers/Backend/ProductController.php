@@ -6,7 +6,9 @@ use App\DataTables\ProductAnnouncementDataTable;
 use App\DataTables\ProductDataTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Product\ProductCreateRequest;
+use App\Http\Requests\Product\ProductImportRequest;
 use App\Http\Requests\Product\ProductUpdateRequest;
+use App\Services\ProductImportService;
 use App\Models\Brand;
 use App\Models\ProductType;
 use App\Models\Category;
@@ -16,8 +18,10 @@ use App\Models\Color;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Size;
+use App\Models\Tax;
 use App\Models\Unit;
 use App\Models\Vendor;
+use App\Services\ProductPricingTaxService;
 use App\Traits\ImageUploadTrait;
 use Brian2694\Toastr\Facades\Toastr;
 use Illuminate\Http\Request;
@@ -194,8 +198,9 @@ class ProductController extends Controller implements HasMiddleware
         $colors = Color::where('status', 1)->get();
         $sizes = Size::where('status', 1)->get();
         $productTypes = ProductType::where('status', 1)->get();
+        $taxes = Tax::where('status', 1)->orderByDesc('is_default')->orderBy('name')->get();
         
-        return view('backend.product.create', compact('categories', 'brands', 'units', 'vendors', 'colors', 'sizes', 'productTypes'));
+        return view('backend.product.create', compact('categories', 'brands', 'units', 'vendors', 'colors', 'sizes', 'productTypes', 'taxes'));
     }
 
     /**
@@ -205,8 +210,21 @@ class ProductController extends Controller implements HasMiddleware
     {
         DB::beginTransaction();
         try {
-            $discountConfig = $this->normalizeDiscountInput($request);
-            $vatConfig = $this->normalizeVatInput($request);
+            $pricingTaxService = app(ProductPricingTaxService::class);
+            $discountConfig = $pricingTaxService->normalizeDiscountInput(
+                $request->input('discount_type'),
+                (float) ($request->input('discount') ?? 0)
+            );
+            $vatConfig = $pricingTaxService->normalizeVatInput(
+                $request->input('vat_type'),
+                (float) ($request->input('vat_value') ?? 0)
+            );
+            $rawMaterialCost = max(0, (float) ($request->raw_material_cost ?? 0));
+            $taxConfig = $pricingTaxService->normalizeProductTaxInput(
+                $request->input('tax_type'),
+                $request->filled('tax_rate') ? (float) $request->input('tax_rate') : null,
+                $request->filled('tax') ? (float) $request->input('tax') : null
+            );
             $imagePath = $this->upload_image($request, 'image', 'uploads/products');
             $variantRows = $this->extractVariantRows($request->input('variants', []), false);
             $hasVariantRows = !empty($variantRows);
@@ -232,9 +250,12 @@ class ProductController extends Controller implements HasMiddleware
             $product->product_type_id = $request->product_type_id;
             $product->custom_label = $request->custom_label;
             $product->self_number = $request->self_number;
-            $product->raw_material_cost = max(0, (float) ($request->raw_material_cost ?? 0));
+            $product->raw_material_cost = $rawMaterialCost;
             $product->transport_cost = max(0, (float) ($request->transport_cost ?? 0));
-            $product->tax = max(0, (float) ($request->tax ?? 0));
+            $product->tax_id = $taxConfig['tax_id'];
+            $product->tax_type = $taxConfig['tax_type'];
+            $product->tax_rate = $taxConfig['tax_rate'];
+            $product->tax = $taxConfig['tax'];
             $product->minimum_order_qty = max(1, (int) ($request->minimum_order_qty ?? 1));
             $product->discount_type = $discountConfig['type'];
             $product->discount = $discountConfig['value'];
@@ -352,6 +373,7 @@ class ProductController extends Controller implements HasMiddleware
         $colors = Color::where('status', 1)->get();
         $sizes = Size::where('status', 1)->get();
         $productTypes = ProductType::where('status', 1)->get();
+        $taxes = Tax::where('status', 1)->orderByDesc('is_default')->orderBy('name')->get();
         
         // Stock Movement, Inflows, Velocity & B2B Rules (Phase 2)
         $velocityService = app(InventoryVelocityService::class);
@@ -389,7 +411,7 @@ class ProductController extends Controller implements HasMiddleware
         $customers = \App\Models\User::orderBy('name')->limit(60)->get(['id', 'name', 'phone']);
 
         return view('backend.product.edit', compact(
-            'product', 'categories', 'subCategories', 'childCategories', 'brands', 'units', 'vendors', 'colors', 'sizes', 'productTypes',
+            'product', 'categories', 'subCategories', 'childCategories', 'brands', 'units', 'vendors', 'colors', 'sizes', 'productTypes', 'taxes',
             'movements', 'purchaseInflows', 'currentStock', 'lifetimeInflow', 'lifetimeOutflow', 'velocity', 'thumbImage', 'visibilities', 'companies', 'outlets', 'customers'
         ));
     }
@@ -401,8 +423,21 @@ class ProductController extends Controller implements HasMiddleware
     {
         DB::beginTransaction();
         try {
-            $discountConfig = $this->normalizeDiscountInput($request);
-            $vatConfig = $this->normalizeVatInput($request);
+            $pricingTaxService = app(ProductPricingTaxService::class);
+            $discountConfig = $pricingTaxService->normalizeDiscountInput(
+                $request->input('discount_type'),
+                (float) ($request->input('discount') ?? 0)
+            );
+            $vatConfig = $pricingTaxService->normalizeVatInput(
+                $request->input('vat_type'),
+                (float) ($request->input('vat_value') ?? 0)
+            );
+            $rawMaterialCost = max(0, (float) ($request->raw_material_cost ?? 0));
+            $taxConfig = $pricingTaxService->normalizeProductTaxInput(
+                $request->input('tax_type'),
+                $request->filled('tax_rate') ? (float) $request->input('tax_rate') : null,
+                $request->filled('tax') ? (float) $request->input('tax') : null
+            );
             $variantRows = $this->extractVariantRows($request->input('variants', []), true);
             $hasVariantRows = !empty($variantRows);
             $product = Product::findOrFail($id);
@@ -449,9 +484,12 @@ class ProductController extends Controller implements HasMiddleware
             $product->product_type_id = $request->product_type_id;
             $product->custom_label = $request->custom_label;
             $product->self_number = $request->self_number;
-            $product->raw_material_cost = max(0, (float) ($request->raw_material_cost ?? 0));
+            $product->raw_material_cost = $rawMaterialCost;
             $product->transport_cost = max(0, (float) ($request->transport_cost ?? 0));
-            $product->tax = max(0, (float) ($request->tax ?? 0));
+            $product->tax_id = $taxConfig['tax_id'];
+            $product->tax_type = $taxConfig['tax_type'];
+            $product->tax_rate = $taxConfig['tax_rate'];
+            $product->tax = $taxConfig['tax'];
             $product->minimum_order_qty = max(1, (int) ($request->minimum_order_qty ?? 1));
             $product->discount_type = $discountConfig['type'];
             $product->discount = $discountConfig['value'];
@@ -609,33 +647,21 @@ class ProductController extends Controller implements HasMiddleware
     /**
      * Preview the uploaded file
      */
-    public function importPreview(Request $request)
+    public function importPreview(ProductImportRequest $request, ProductImportService $importService)
     {
-        $request->validate([
-            'import_file' => 'required|mimes:csv,xlsx,xls|max:204800'
-        ]);
-
         try {
-            $file = $request->file('import_file');
-            $originalName = $file->getClientOriginalName();
-            
-            $tempName = 'temp_import_' . time() . '_' . $originalName;
-            $path = $file->storeAs('temp', $tempName, 'public');
-            $fullPath = Storage::disk('public')->path($path);
-
-            $importer = new ProductsImport();
-            $preview = $importer->getPreviewData($fullPath, $originalName);
+            $result = $importService->preview($request->file('import_file'));
 
             return response()->json([
                 'success' => true,
-                'preview' => $preview,
-                'temp_path' => $path,
-                'original_name' => $originalName
+                'preview' => $result['preview'],
+                'temp_path' => $result['temp_path'],
+                'original_name' => $result['original_name'],
             ]);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage()
+                'message' => $e->getMessage(),
             ], 422);
         }
     }
@@ -643,67 +669,61 @@ class ProductController extends Controller implements HasMiddleware
     /**
      * Handle the Excel import
      */
-    public function importStore(Request $request)
+    public function importStore(ProductImportRequest $request, ProductImportService $importService)
     {
-        if ($request->has('temp_path')) {
-            $request->validate([
-                'temp_path' => 'required',
-                'original_name' => 'required'
-            ]);
-            $tempPath = $request->temp_path;
-            $originalName = $request->original_name;
-            $fullPath = Storage::disk('public')->path($tempPath);
-        } else {
-            $request->validate([
-                'import_file' => 'required|mimes:csv,xlsx,xls|max:204800'
-            ], [
-                'import_file.required' => 'Please upload a file',
-                'import_file.mimes' => 'Only CSV, xlsx, and xls files are allowed',
-                'import_file.max' => 'File size must be less than 200MB'
-            ]);
-            $file = $request->file('import_file');
-            $fullPath = $file->getRealPath();
-            $originalName = $file->getClientOriginalName();
-            $tempPath = null;
-        }
-
         try {
-            if (!file_exists($fullPath)) {
-                throw new \Exception('Could not access file');
-            }
-            
-            $importer = new ProductsImport();
-            $results = $importer->import($fullPath, $originalName);
+            $results = $importService->import(
+                $request->input('temp_path'),
+                $request->input('original_name'),
+                $request->file('import_file')
+            );
 
-            $createdProductIds = collect($results['created_product_ids'] ?? [])
-                ->map(static fn ($id): int => (int) $id)
-                ->filter(static fn ($id): bool => $id > 0)
-                ->unique()
-                ->values()
-                ->all();
+            $failedCount = (int) ($results['failed'] ?? 0);
+            $successCount = (int) ($results['success'] ?? 0);
+            $skippedCount = (int) ($results['skipped'] ?? 0);
+            $errors = $results['errors'] ?? [];
 
-            if ($tempPath) {
-                Storage::disk('public')->delete($tempPath);
-            }
-            
-            $message = 'Import completed! Success: ' . $results['success'] . ', Skipped: ' . ($results['skipped'] ?? 0) . ', Failed: ' . $results['failed'];
-            
-            if (!empty($results['errors'])) {
-                $message .= ' Errors found in some rows.';
+            $message = 'Import completed! Success: ' . $successCount
+                . ', Skipped: ' . $skippedCount
+                . ', Failed: ' . $failedCount;
+
+            if (!empty($errors)) {
+                $previewErrors = array_slice($errors, 0, 3);
+                $message .= ' | Errors: ' . implode(' ; ', $previewErrors);
+                if (count($errors) > 3) {
+                    $message .= ' (+' . (count($errors) - 3) . ' more)';
+                }
             }
 
-            Toastr::success($message);
-            
+            if ($failedCount > 0 && $successCount === 0) {
+                Toastr::error($message);
+            } elseif ($failedCount > 0) {
+                Toastr::warning($message);
+            } else {
+                Toastr::success($message);
+            }
+
             if ($request->ajax()) {
-                return response()->json(['success' => true, 'redirect' => route('admin.products.index')]);
+                return response()->json([
+                    'success' => true,
+                    'message' => $message,
+                    'results' => [
+                        'success' => $successCount,
+                        'skipped' => $skippedCount,
+                        'failed' => $failedCount,
+                        'errors' => $errors,
+                    ],
+                    'redirect' => route('admin.products.index'),
+                ]);
             }
+
             return redirect()->route('admin.products.index');
-            
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             if ($request->ajax()) {
                 return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
             }
             Toastr::error('Import failed: ' . $e->getMessage());
+
             return redirect()->back();
         }
     }

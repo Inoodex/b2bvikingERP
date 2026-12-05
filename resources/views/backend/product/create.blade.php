@@ -117,20 +117,28 @@
                                 </div>
                                 
                                 <div class="row">
-                                     <div class="form-group col-md-4">
+                                     <div class="form-group col-md-3">
                                          <label>Raw Material Cost</label>
-                                         <input type="number" class="form-control" name="raw_material_cost" step="any"
+                                         <input type="number" class="form-control calc-cost-input" id="raw_material_cost_input" name="raw_material_cost" step="any" min="0"
                                              value="{{ old('raw_material_cost', 0) }}">
                                      </div>
-                                     <div class="form-group col-md-4">
+                                     <div class="form-group col-md-3">
                                          <label>Transport Cost</label>
-                                         <input type="number" class="form-control" name="transport_cost" step="any"
+                                         <input type="number" class="form-control calc-cost-input" id="transport_cost_input" name="transport_cost" step="any" min="0"
                                              value="{{ old('transport_cost', 0) }}">
                                      </div>
-                                    <div class="form-group col-md-4">
-                                        <label>Tax</label>
-                                        <input type="number" class="form-control" name="tax" step="any"
-                                            value="{{ old('tax', 0) }}">
+                                    <div class="form-group col-md-3">
+                                        <label>Tax Mode</label>
+                                        <select class="form-control" id="product_tax_rule_select" name="tax_type" autocomplete="off">
+                                            <option value="percent" {{ old('tax_type', 'percent') === 'percent' ? 'selected' : '' }}>Percent (%)</option>
+                                            <option value="flat" {{ old('tax_type') === 'flat' ? 'selected' : '' }}>Flat Amount</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group col-md-3">
+                                        <label id="product_tax_label">Tax (<span id="product_tax_mode_badge">%</span>)</label>
+                                        <input type="number" class="form-control" id="product_tax_rate_input" name="tax_rate" step="any" min="0"
+                                            value="{{ old('tax_rate', old('tax', 0)) }}">
+                                        <input type="hidden" name="tax" id="product_tax_amount_hidden" value="{{ old('tax', 0) }}">
                                     </div>
                                 </div>
 
@@ -151,16 +159,17 @@
                                     </div>
                                     <div class="form-group col-md-3">
                                         <label>Product VAT Type</label>
-                                        <select class="form-control" name="vat_type">
+                                        <select class="form-control" id="product_vat_type_select" name="vat_type">
                                             <option value="">Use Dynamic Default</option>
                                             <option value="percent" {{ old('vat_type') === 'percent' ? 'selected' : '' }}>Percent (%)</option>
                                             <option value="flat" {{ old('vat_type') === 'flat' ? 'selected' : '' }}>Flat</option>
+                                            <option value="exempt" {{ old('vat_type') === 'exempt' ? 'selected' : '' }}>Without VAT (0% / Exempt)</option>
                                         </select>
-                                        <small class="text-muted">Keep empty to use global VAT.</small>
+                                        <small class="text-muted">Use Dynamic Default or select Exempt for 0%.</small>
                                     </div>
                                     <div class="form-group col-md-3">
                                         <label>Product VAT Value</label>
-                                        <input type="number" class="form-control" name="vat_value" step="any"
+                                        <input type="number" class="form-control" id="product_vat_value_input" name="vat_value" step="any" min="0"
                                             value="{{ old('vat_value', 0) }}">
                                     </div>
                                 </div>
@@ -390,6 +399,30 @@
                     return false;
                 }
             });
+
+            // Independent Tax Mode & VAT Exempt Handler
+            function syncProductTaxMode() {
+                const mode = $('#product_tax_rule_select').val() || 'percent';
+                const val = parseFloat($('#product_tax_rate_input').val()) || 0;
+                $('#product_tax_mode_badge').text(mode === 'percent' ? '%' : 'Flat');
+                $('#product_tax_amount_hidden').val(val);
+            }
+
+            $('#product_tax_rule_select').on('change', syncProductTaxMode);
+            $('#product_tax_rate_input').on('input', syncProductTaxMode);
+
+            function syncVatInputState() {
+                const vt = $('#product_vat_type_select').val();
+                if (vt === 'exempt') {
+                    $('#product_vat_value_input').val(0).prop('readonly', true);
+                } else {
+                    $('#product_vat_value_input').prop('readonly', false);
+                }
+            }
+            $('#product_vat_type_select').on('change', syncVatInputState);
+
+            syncProductTaxMode();
+            syncVatInputState();
         });
     </script>
 @endpush

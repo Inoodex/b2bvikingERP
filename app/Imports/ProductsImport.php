@@ -15,11 +15,15 @@ use App\Models\Size;
 use App\Models\ProductType;
 use App\Models\InventoryStock;
 use App\Models\StockLedger;
+use App\Services\ProductPricingTaxService;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use ZipArchive;
 
 class ProductsImport
@@ -39,9 +43,8 @@ class ProductsImport
         // Log::info('Detected extension: ' . $extension);
         
         // For Excel files (.xlsx), extract embedded images first with coordinate mapping
-        if (in_array($extension, ['xlsx', 'xls'])) {
+        if ($extension === 'xlsx') {
             $this->embeddedImages = $this->extractImagesFromExcel($filePath);
-            // Log::info('Extracted coordinate-mapped images count: ' . count($this->embeddedImages));
         }
         
         // For CSV files
@@ -84,184 +87,169 @@ class ProductsImport
 
     private function getPreviewCsv($filePath)
     {
+        $parsed = $this->readCsvFile($filePath, 1000);
+        $headers = $parsed['headers'];
+        $headerCount = count($headers);
+
+        $imageColIndex = -1;
+        foreach ($headers as $idx => $h) {
+            if (in_array(strtolower(trim((string) $h)), ['image', 'image_url', 'img', 'product_image', 'thumb_image'], true)) {
+                $imageColIndex = $idx;
+                break;
+            }
+        }
+
+        $data = [];
+        foreach ($parsed['rows'] as $row) {
+            $rowWithPadding = array_pad(array_slice($row, 0, $headerCount), $headerCount, '');
+
+            if ($imageColIndex !== -1 && !empty($rowWithPadding[$imageColIndex])) {
+                $imageVal = trim((string) $rowWithPadding[$imageColIndex]);
+                if (!filter_var($imageVal, FILTER_VALIDATE_URL) && file_exists($imageVal)) {
+                    $rowWithPadding[$imageColIndex] = $this->convertToBase64($imageVal);
+                }
+            }
+
+            $data[] = $rowWithPadding;
+        }
+
+        return [
+            'headers' => $headers,
+            'data' => $data,
+        ];
+    }
+
+    /**
+     * Read CSV headers and non-empty rows with BOM stripping and delimiter detection.
+     *
+     * @return array{headers: array<int, string>, rows: array<int, array<int, mixed>>}
+     */
+    private function readCsvFile(string $filePath, ?int $maxRows = null): array
+    {
+        if (!file_exists($filePath)) {
+            throw new \Exception('File not found: ' . $filePath);
+        }
+
         $handle = fopen($filePath, 'r');
         if (!$handle) {
             throw new \Exception('Could not open file');
         }
 
-        $headers = fgetcsv($handle);
-        if (!$headers) {
-            fclose($handle);
-            throw new \Exception('Could not read header row');
-        }
-
-        $headerCount = count($headers);
-        $data = [];
-        $count = 0;
-        
-        // Find image column index in CSV
-        $imageColIndex = -1;
-        foreach ($headers as $idx => $h) {
-            if (in_array(strtolower(trim($h)), ['image', 'image_url', 'img'])) {
-                $imageColIndex = $idx;
-                break;
-            }
-        }
-
-        while (($row = fgetcsv($handle)) !== false && $count < 1000) {
-            // Pad row to match header count
-            $rowWithPadding = array_pad($row, $headerCount, '');
-            
-            // Check for local image path in image column
-            if ($imageColIndex !== -1 && !empty($rowWithPadding[$imageColIndex])) {
-                $imageVal = $rowWithPadding[$imageColIndex];
-                if (!filter_var($imageVal, FILTER_VALIDATE_URL) && file_exists($imageVal)) {
-                    $rowWithPadding[$imageColIndex] = $this->convertToBase64($imageVal);
+        try {
+            $firstLine = '';
+            while (($line = fgets($handle)) !== false) {
+                $cleanLine = preg_replace('/^\xEF\xBB\xBF/', '', $line);
+                if (trim((string) $cleanLine) !== '') {
+                    $firstLine = (string) $cleanLine;
+                    break;
                 }
             }
-            
-            $data[] = $rowWithPadding;
-            $count++;
+
+            if ($firstLine === '') {
+                throw new \Exception('Could not read header row');
+            }
+
+            $delimiter = ',';
+            $bestCount = substr_count($firstLine, ',');
+            foreach ([';', "\t"] as $candidate) {
+                $candidateCount = substr_count($firstLine, $candidate);
+                if ($candidateCount > $bestCount) {
+                    $delimiter = $candidate;
+                    $bestCount = $candidateCount;
+                }
+            }
+
+            rewind($handle);
+            $headers = null;
+            while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+                if (isset($row[0])) {
+                    $row[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $row[0]);
+                }
+                if (!empty(array_filter($row, static fn ($v): bool => trim((string) $v) !== ''))) {
+                    $headers = array_map(static fn ($h): string => trim((string) $h), $row);
+                    break;
+                }
+            }
+
+            if (!$headers) {
+                throw new \Exception('Could not read header row');
+            }
+
+            $rows = [];
+            while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+                if ($maxRows !== null && count($rows) >= $maxRows) {
+                    break;
+                }
+                if (empty(array_filter($row, static fn ($v): bool => trim((string) $v) !== ''))) {
+                    continue;
+                }
+                $rows[] = $row;
+            }
+
+            return [
+                'headers' => $headers,
+                'rows' => $rows,
+            ];
+        } finally {
+            fclose($handle);
         }
-
-        fclose($handle);
-
-        return [
-            'headers' => $headers,
-            'data' => $data
-        ];
     }
 
     private function getPreviewExcel($filePath)
     {
-        $zip = new ZipArchive();
-        if ($zip->open($filePath) !== TRUE) {
-            throw new \Exception('Could not open Excel file');
-        }
+        $parsed = $this->parseSpreadsheetViaPhpSpreadsheet($filePath, 1000);
+        $headers = $parsed['headers'];
+        $rows = $parsed['preview_rows'];
 
-        $sharedStrings = [];
-        if ($zip->locateName('xl/sharedStrings.xml')) {
-            $strings = $zip->getFromName('xl/sharedStrings.xml');
-            $xml = simplexml_load_string($strings);
-            foreach ($xml->si as $item) {
-                $sharedStrings[] = (string)$item->t;
-            }
-        }
-
-        if (!$zip->locateName('xl/worksheets/sheet1.xml')) {
-            $zip->close();
-            throw new \Exception('Could not find sheet1');
-        }
-
-        $sheet = $zip->getFromName('xl/worksheets/sheet1.xml');
-        $zip->close();
-
-        $xml = simplexml_load_string($sheet);
-        $rows = $xml->sheetData->row;
-
-        if (empty($rows)) {
-            throw new \Exception('No data found in Excel file');
-        }
-
-        $headers = [];
-        $maxHeaderIndex = 0;
-        $firstRow = $rows[0]->c;
-        foreach ($firstRow as $cell) {
-            $coord = (string)$cell['r'];
-            preg_match('/^[A-Z]+/', $coord, $matches);
-            $colName = $matches[0];
-            $colIndex = $this->columnLetterToIndex($colName);
-            $headers[$colIndex] = $this->getCellValue($cell, $sharedStrings);
-            if ($colIndex > $maxHeaderIndex) $maxHeaderIndex = $colIndex;
-        }
-        
-        // Ensure headers array is continuous
-        $finalHeaders = [];
-        for ($i = 0; $i <= $maxHeaderIndex; $i++) {
-            $finalHeaders[$i] = $headers[$i] ?? '';
-        }
-        $headers = $finalHeaders;
-        $totalHeaderCount = count($headers);
-
-        // Find image column index
         $imageColIndex = -1;
         foreach ($headers as $idx => $h) {
-            $headerText = strtolower(trim($h));
-            if (in_array($headerText, ['image', 'image_url', 'img', 'product_image', 'thumb_image'])) {
+            if (in_array(strtolower(trim((string) $h)), ['image', 'image_url', 'img', 'product_image', 'thumb_image'], true)) {
                 $imageColIndex = $idx;
-                // Log::info("Found image column at index: {$idx} (Header: {$h})");
                 break;
             }
         }
 
+        if ($imageColIndex !== -1 && empty($this->embeddedImages) && strtolower((string) pathinfo($filePath, PATHINFO_EXTENSION)) === 'xlsx') {
+            $this->embeddedImages = $this->extractImagesFromExcel($filePath);
+        }
+
         $data = [];
-        for ($i = 1; $i < count($rows) && $i <= 1000; $i++) {
-            $row = $rows[$i];
-            $excelRowIndex = (int)$row['r'] - 1;
-            $cells = $row->c;
-            $rowData = array_pad([], $totalHeaderCount, '');
-            
-            foreach ($cells as $cell) {
-                $coord = (string)$cell['r'];
-                preg_match('/^[A-Z]+/', $coord, $matches);
-                if (isset($matches[0])) {
-                    $colName = $matches[0];
-                    $colIndex = $this->columnLetterToIndex($colName);
-                    if ($colIndex < $totalHeaderCount) {
-                        $rowData[$colIndex] = $this->getCellValue($cell, $sharedStrings);
+        foreach ($rows as $rowEntry) {
+            $rowData = $rowEntry['values'];
+            $excelRowNum = $rowEntry['row_number'];
+
+            if ($imageColIndex !== -1) {
+                if (empty($rowData[$imageColIndex]) || !filter_var($rowData[$imageColIndex], FILTER_VALIDATE_URL)) {
+                    $colLetter = $this->indexToColumnLetter($imageColIndex);
+                    $coordinate = $colLetter . $excelRowNum;
+                    if (isset($this->embeddedImages[$coordinate])) {
+                        $imgPath = Storage::disk('public')->path($this->embeddedImages[$coordinate]);
+                        if (file_exists($imgPath)) {
+                            $rowData[$imageColIndex] = $this->convertToBase64($imgPath);
+                        }
                     }
-                }
-            }
-            
-            // Try matching with extracted images if available
-            if (empty($this->embeddedImages)) {
-                $this->embeddedImages = $this->extractImagesFromExcel($filePath);
-            }
-            
-            // For preview, we try to match embedded images by coordinate
-            if ($imageColIndex !== -1 && (empty($rowData[$imageColIndex]) || !filter_var($rowData[$imageColIndex], FILTER_VALIDATE_URL))) {
-                $colLetter = $this->indexToColumnLetter($imageColIndex);
-                $coordinate = $colLetter . ($i + 1); // +1 because i is 1-indexed for data rows, excel row index is i+1
-                
-                if (isset($this->embeddedImages[$coordinate])) {
-                    $imgRelPath = $this->embeddedImages[$coordinate];
-                    $imgPath = Storage::disk('public')->path($imgRelPath);
-                    if (file_exists($imgPath)) {
-                        $rowData[$imageColIndex] = $this->convertToBase64($imgPath);
-                        // Log::info("Row {$i}: Matched embedded image {$imgRelPath} at {$coordinate}");
-                    } else {
-                        Log::warning("Row {$i}: Embedded image file not found at {$imgPath} for {$coordinate}");
-                    }
-                } else {
-                    // Log::info("Row {$i}: No embedded image found at coordinate {$coordinate}");
-                }
-            }
-            
-            // Convert existing local paths to Base64 for preview
-            if ($imageColIndex !== -1 && !empty($rowData[$imageColIndex])) {
-                $imageVal = $rowData[$imageColIndex];
-                if (!filter_var($imageVal, FILTER_VALIDATE_URL) && !str_starts_with($imageVal, 'data:')) {
-                    $fullPath = @Storage::disk('public')->path($imageVal);
+                } elseif (!filter_var($rowData[$imageColIndex], FILTER_VALIDATE_URL) && !str_starts_with($rowData[$imageColIndex], 'data:')) {
+                    $fullPath = @Storage::disk('public')->path($rowData[$imageColIndex]);
                     if ($fullPath && file_exists($fullPath)) {
                         $rowData[$imageColIndex] = $this->convertToBase64($fullPath);
                     }
                 }
             }
-            
+
             $data[] = $rowData;
         }
 
         return [
             'headers' => $headers,
-            'data' => $data
+            'data' => $data,
         ];
     }
-    
-    
-    // Import from Excel file
+
+    /**
+     * Import products accurately from .xlsx or .xls via PhpSpreadsheet.
+     */
     private function importExcel($filePath)
     {
-        // Simple XML parsing for Excel
         $results = [
             'success' => 0,
             'skipped' => 0,
@@ -269,77 +257,13 @@ class ProductsImport
             'errors' => [],
             'created_product_ids' => [],
         ];
-        
-        $zip = new ZipArchive();
-        if ($zip->open($filePath) !== TRUE) {
-            throw new \Exception('Could not open Excel file');
-        }
-        
-        // Read shared strings
-        $sharedStrings = [];
-        if ($zip->locateName('xl/sharedStrings.xml')) {
-            $strings = $zip->getFromName('xl/sharedStrings.xml');
-            $xml = simplexml_load_string($strings);
-            foreach ($xml->si as $item) {
-                $sharedStrings[] = (string)$item->t;
-            }
-        }
-        
-        // Read sheet1
-        if (!$zip->locateName('xl/worksheets/sheet1.xml')) {
-            $zip->close();
-            throw new \Exception('Could not find sheet1');
-        }
-        
-        $sheet = $zip->getFromName('xl/worksheets/sheet1.xml');
-        $zip->close();
-        
-        $xml = simplexml_load_string($sheet);
-        $rows = $xml->sheetData->row;
-        
-        if (empty($rows)) {
-            throw new \Exception('No data found in Excel file');
-        }
-        
-        // Get headers from first row
-        $headers = [];
-        $firstRow = $rows[0]->c;
-        foreach ($firstRow as $cell) {
-            $col = (string)$cell['r'];
-            $colLetter = preg_replace('/[0-9]/', '', $col);
-            $value = $this->getCellValue($cell, $sharedStrings);
-            $headers[$colLetter] = strtolower(trim($value));
-        }
-        
-        // Log::info('Excel headers: ' . json_encode($headers));
-        
-        // Process data rows
-        for ($i = 1; $i < count($rows); $i++) {
-            $row = $rows[$i];
-            $cells = $row->c;
-            $rowIndex = (int)$row['r'];
-            
-            // First map cells to columns for easy lookup
-            $cellMap = [];
-            foreach ($cells as $cell) {
-                $col = (string)$cell['r'];
-                $colLetter = preg_replace('/[0-9]/', '', $col);
-                $cellMap[$colLetter] = $cell;
-            }
 
-            $rowData = [];
-            foreach ($headers as $colLetter => $headerKey) {
-                $cell = $cellMap[$colLetter] ?? null;
-                $value = $cell ? $this->getCellValue($cell, $sharedStrings) : '';
-                $rowData[$headerKey] = $value;
-                
-                // Store actual coordinate if this is an image column
-                if (in_array($headerKey, ['image', 'image_url', 'img', 'product_image', 'thumb_image'])) {
-                    $rowData['_image_coordinate'] = $colLetter . $rowIndex;
-                }
-            }
-            
-            // Log::info("Importing Row {$rowIndex} with data: " . json_encode($rowData));
+        $parsed = $this->parseSpreadsheetViaPhpSpreadsheet($filePath);
+
+        foreach ($parsed['mapped_rows'] as $entry) {
+            $rowIndex = $entry['row_number'];
+            $rowData = $entry['data'];
+
             try {
                 $status = $this->processExcelRow($rowData, $rowIndex);
                 if ($status === 'skipped') {
@@ -350,7 +274,7 @@ class ProductsImport
                         $results['created_product_ids'][] = (int) $status->id;
                     }
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $results['failed']++;
                 $results['errors'][] = 'Row ' . $rowIndex . ': ' . $e->getMessage();
             }
@@ -360,25 +284,148 @@ class ProductsImport
             array_map(static fn ($id): int => (int) $id, $results['created_product_ids']),
             static fn ($id): bool => $id > 0
         )));
-        
+
         return $results;
     }
-    
-    private function getCellValue($cell, $sharedStrings)
+
+    /**
+     * Parse .xlsx/.xls sheets using PhpSpreadsheet (handles RichText, formulas, dates, and blank rows accurately).
+     *
+     * @return array{headers: array<int, string>, preview_rows: array<int, array<string, mixed>>, mapped_rows: array<int, array<string, mixed>>}
+     */
+    private function parseSpreadsheetViaPhpSpreadsheet(string $filePath, ?int $maxRows = null): array
     {
-        $type = (string)$cell['t'] ?? '';
-        $value = (string)$cell->v ?? '';
-        
-        if ($type === 's') {
-            // Shared string
-            $index = intval($value);
-            return $sharedStrings[$index] ?? '';
-        } elseif ($type === 'str') {
-            // Formula string
-            return (string)$cell->f ?? '';
+        $spreadsheet = IOFactory::load($filePath);
+        $sheet = $spreadsheet->getActiveSheet();
+        $highestRow = $sheet->getHighestDataRow();
+        $highestColumnIndex = Coordinate::columnIndexFromString($sheet->getHighestDataColumn());
+
+        if ($highestRow < 1 || $highestColumnIndex < 1) {
+            throw new \Exception('No data found in Excel file.');
         }
-        
-        return $value;
+
+        $headers = [];
+        $normalizedHeaders = [];
+        for ($col = 1; $col <= $highestColumnIndex; $col++) {
+            $cell = $sheet->getCellByColumnAndRow($col, 1);
+            $rawHeader = trim($this->extractSpreadsheetCellString($cell));
+            $headers[] = $rawHeader;
+            $normalizedHeaders[$col] = [
+                'raw' => strtolower($rawHeader),
+                'snake' => trim((string) preg_replace('/[^a-z0-9]+/', '_', strtolower($rawHeader)), '_'),
+                'letter' => Coordinate::stringFromColumnIndex($col),
+            ];
+        }
+
+        $previewRows = [];
+        $mappedRows = [];
+        $count = 0;
+
+        for ($row = 2; $row <= $highestRow; $row++) {
+            if ($maxRows !== null && $count >= $maxRows) {
+                break;
+            }
+
+            $values = [];
+            $rowAssoc = [];
+            $hasAnyContent = false;
+
+            for ($col = 1; $col <= $highestColumnIndex; $col++) {
+                $cell = $sheet->getCellByColumnAndRow($col, $row);
+                $val = trim($this->extractSpreadsheetCellString($cell));
+                if ($val !== '') {
+                    $hasAnyContent = true;
+                }
+                $values[] = $val;
+
+                $meta = $normalizedHeaders[$col];
+                if ($meta['raw'] !== '') {
+                    $rowAssoc[$meta['raw']] = $val;
+                }
+                if ($meta['snake'] !== '') {
+                    $rowAssoc[$meta['snake']] = $val;
+                }
+                if (in_array($meta['snake'], ['image', 'image_url', 'img', 'product_image', 'thumb_image'], true)) {
+                    $rowAssoc['_image_coordinate'] = $meta['letter'] . $row;
+                }
+            }
+
+            if (!$hasAnyContent) {
+                continue;
+            }
+
+            $previewRows[] = [
+                'row_number' => $row,
+                'values' => $values,
+            ];
+            $mappedRows[] = [
+                'row_number' => $row,
+                'data' => $rowAssoc,
+            ];
+            $count++;
+        }
+
+        $spreadsheet->disconnectWorksheets();
+        unset($spreadsheet);
+
+        return [
+            'headers' => $headers,
+            'preview_rows' => $previewRows,
+            'mapped_rows' => $mappedRows,
+        ];
+    }
+
+    private function extractSpreadsheetCellString($cell): string
+    {
+        if (!$cell) {
+            return '';
+        }
+
+        $raw = $cell->getValue();
+        if ($raw instanceof RichText) {
+            return $raw->getPlainText();
+        }
+
+        if ($cell->isFormula()) {
+            try {
+                $calc = $cell->getCalculatedValue();
+                if ($calc instanceof RichText) {
+                    return $calc->getPlainText();
+                }
+
+                return (string) ($calc ?? '');
+            } catch (\Throwable $e) {
+                return (string) ($cell->getFormattedValue() ?? '');
+            }
+        }
+
+        if (is_bool($raw)) {
+            return $raw ? '1' : '0';
+        }
+
+        if ($raw === null) {
+            return '';
+        }
+
+        return (string) $raw;
+    }
+
+    private function parseDecimal($value, float $default = 0.0): float
+    {
+        if ($value === null || $value === '') {
+            return $default;
+        }
+
+        if (is_numeric($value)) {
+            return (float) $value;
+        }
+
+        $withoutThousands = str_replace(',', '', trim((string) $value));
+        if (preg_match('/-?\d+(?:\.\d+)?/', $withoutThousands, $matches)) {
+            return (float) $matches[0];
+        }
+
+        return $default;
     }
     
     private function processExcelRow($rowData, $excelRowIndex = null)
@@ -391,7 +438,19 @@ class ProductsImport
                 // Try multiple column variations based on the key
                 $keyVariations = [];
                 
-                if ($key === 'color_name') {
+                if ($key === 'name') {
+                    $keyVariations = ['name', 'product_name', 'item_name', 'item', 'title'];
+                } elseif ($key === 'product_number') {
+                    $keyVariations = ['product_number', 'sku', 'item_no', 'item_number', 'article_no', 'model_no', 'code'];
+                } elseif ($key === 'purchase_price') {
+                    $keyVariations = ['purchase_price', 'unit_cost', 'unit_price', 'cost_price', 'fob_price'];
+                } elseif ($key === 'price') {
+                    $keyVariations = ['price', 'selling_price', 'sales_price', 'retail_price', 'outlet_customer_price'];
+                } elseif ($key === 'outlet_price') {
+                    $keyVariations = ['outlet_price', 'wholesale_price', 'whole_sale_price', 'b2b_price'];
+                } elseif ($key === 'qty') {
+                    $keyVariations = ['qty', 'quantity', 'stock', 'opening_stock', 'total_qty'];
+                } elseif ($key === 'color_name') {
                     $keyVariations = ['color_name', 'color', 'colour', 'variant_1_color_name', 'variant_1_color'];
                 } elseif ($key === 'size_name') {
                     $keyVariations = ['size_name', 'size', 'variant_1_size_name', 'variant_1_size'];
@@ -406,7 +465,7 @@ class ProductsImport
                 } elseif ($key === 'product_type') {
                     $keyVariations = ['product_type', 'producttype', 'type', 'product_type_name'];
                 } elseif ($key === 'minimum_order_qty') {
-                    $keyVariations = ['minimum_order_qty', 'min_order_qty', 'minimum_qty', 'minimum_order_quantity'];
+                    $keyVariations = ['minimum_order_qty', 'min_order_qty', 'minimum_qty', 'minimum_order_quantity', 'moq'];
                 } elseif ($key === 'custom_label') {
                     $keyVariations = ['custom_label', 'customlabel', 'label', 'customer_label'];
                 } else {
@@ -414,19 +473,22 @@ class ProductsImport
                 }
                 
                 foreach ($keyVariations as $k) {
-                    if (isset($rowData[$k]) && !empty(trim($rowData[$k]))) {
-                        return trim($rowData[$k]);
+                    if (isset($rowData[$k]) && trim((string) $rowData[$k]) !== '') {
+                        return trim((string) $rowData[$k]);
                     }
-                    // Also try lowercase
-                    if (isset($rowData[strtolower($k)]) && !empty(trim($rowData[strtolower($k)]))) {
-                        return trim($rowData[strtolower($k)]);
+                    if (isset($rowData[strtolower($k)]) && trim((string) $rowData[strtolower($k)]) !== '') {
+                        return trim((string) $rowData[strtolower($k)]);
                     }
                 }
                 return $default;
             };
 
-            $name = $getValue('name', 'Untitled Product');
+            $name = $getValue('name');
             $productNumber = $getValue('product_number');
+            if (empty($name)) {
+                DB::rollBack();
+                return 'skipped';
+            }
             
             // Get image - use coordinate if available
             $imagePath = null;
@@ -465,7 +527,7 @@ class ProductsImport
             $product = new Product();
             $product->thumb_image = $imagePath;
             $product->name = $name;
-            $product->slug = Str::slug($name);
+            $product->slug = Str::slug($name) ?: Str::random(8);
             $product->product_number = $productNumber;
             
             // Create new product attributes
@@ -475,41 +537,13 @@ class ProductsImport
             $product->brand_id = null;
             $product->vendor_id = null;
             $product->unit_id = null;
-            $product->product_number = $productNumber;
             $product->long_description = $getValue('description') ?? $getValue('long_description');
-            $product->purchase_price = floatval($getValue('purchase_price', 0));
-            $product->price = floatval($getValue('price', 0));
-            $product->outlet_price = floatval($getValue('outlet_price', 0));
             $product->barcode = $getValue('barcode');
             $product->self_number = $getValue('self_number');
             $product->custom_label = $getValue('custom_label');
             $product->status = intval($getValue('status', 1));
-            $product->raw_material_cost = floatval($getValue('raw_material_cost', 0));
-            $product->transport_cost = floatval($getValue('transport_cost', 0));
-            $product->tax = floatval($getValue('tax', 0));
-            $discountType = strtolower(trim((string) $getValue('discount_type', '')));
-            $discountValue = max(0, floatval($getValue('discount', 0)));
-            if (!in_array($discountType, ['flat', 'percent'], true) || $discountValue <= 0) {
-                $discountType = null;
-                $discountValue = 0;
-            } elseif ($discountType === 'percent' && $discountValue > 100) {
-                $discountValue = 100;
-            }
-
-            $vatType = strtolower(trim((string) $getValue('vat_type', '')));
-            $vatValue = max(0, floatval($getValue('vat_value', 0)));
-            if (!in_array($vatType, ['flat', 'percent'], true) || $vatValue <= 0) {
-                $vatType = null;
-                $vatValue = null;
-            } elseif ($vatType === 'percent' && $vatValue > 100) {
-                $vatValue = 100;
-            }
-
-            $product->discount_type = $discountType;
-            $product->discount = $discountValue;
-            $product->vat_type = $vatType;
-            $product->vat_value = $vatValue;
-            $product->qty = intval($getValue('qty', 0));
+            $product->qty = max(0, intval($this->parseDecimal($getValue('qty'), 0.0)));
+            $this->applyPricingAndTax($product, $getValue);
             
             // ========== Look up Category, Brand, Vendor, Unit ==========
             // Category
@@ -614,120 +648,9 @@ class ProductsImport
             $product->minimum_order_qty = max(1, intval($getValue('minimum_order_qty', 1)));
             
             $product->save();
-            
-            // ========== Handle Product Opening Stock ==========
-            if ($product->qty > 0) {
-                $stock = InventoryStock::firstOrCreate([
-                    'product_id' => $product->id,
-                    'variant_id' => null,
-                    'outlet_id' => 1
-                ]);
-                $stock->increment('quantity', $product->qty);
 
-                StockLedger::create([
-                    'product_id' => $product->id,
-                    'variant_id' => null,
-                    'outlet_id' => 1,
-                    'reference_type' => 'opening',
-                    'reference_id' => $product->id,
-                    'in_qty' => $product->qty,
-                    'out_qty' => 0,
-                    'balance_qty' => $stock->quantity,
-                    'date' => date('Y-m-d')
-                ]);
-            }
-
-            // ========== Handle Combined Variants (color + size pair) ==========
-            $variantsAddedCount = 0;
-            $variantIndexes = $this->collectVariantIndexes(array_keys($rowData));
-            $lastColorName = null;
-            $lastSizeName = null;
-
-            foreach ($variantIndexes as $i) {
-                $varColorName = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_color_name',
-                    'variant_{i}_color',
-                    'color_name_{i}',
-                    'color_{i}',
-                ]);
-                $varSizeName = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_size_name',
-                    'variant_{i}_size',
-                    'size_name_{i}',
-                    'size_{i}',
-                ]);
-
-                if (($varColorName === null || $varColorName === '') && $varSizeName !== null && $lastColorName !== null) {
-                    $varColorName = $lastColorName;
-                }
-                if (($varSizeName === null || $varSizeName === '') && $varColorName !== null && $lastSizeName !== null) {
-                    $varSizeName = $lastSizeName;
-                }
-                if ($varColorName !== null && $varColorName !== '') {
-                    $lastColorName = $varColorName;
-                }
-                if ($varSizeName !== null && $varSizeName !== '') {
-                    $lastSizeName = $varSizeName;
-                }
-
-                $varQtyRaw = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_qty',
-                    'variant_{i}_quantity',
-                    'variant_{i}_stock',
-                    'qty_{i}',
-                    'quantity_{i}',
-                    'stock_{i}',
-                    'variant_{i}_size_qty',
-                ]);
-                $varOutletPriceRaw = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_outlet_price',
-                    'variant_{i}_outlet',
-                    'variant_{i}_wholesale_price',
-                    'variant_{i}_whole_sale_price',
-                    'outlet_price_{i}',
-                    'outlet_{i}',
-                    'wholesale_price_{i}',
-                    'whole_sale_price_{i}',
-                ]);
-                $varPriceRaw = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_price',
-                    'variant_{i}_selling_price',
-                    'price_{i}',
-                    'selling_price_{i}',
-                    'variant_{i}_size_price',
-                ]);
-
-                $created = $this->createCombinedVariant(
-                    $product,
-                    $varColorName,
-                    $varSizeName,
-                    $varPriceRaw !== null ? (float) $varPriceRaw : null,
-                    $varOutletPriceRaw !== null ? (float) $varOutletPriceRaw : null,
-                    $varQtyRaw !== null ? (int) $varQtyRaw : 0
-                );
-
-                if ($created) {
-                    $variantsAddedCount++;
-                }
-            }
-            
-            // Only use old format if NO variants were added in the loop above
-            if ($variantsAddedCount === 0) {
-                $colorName = $getValue('color_name');
-                $sizeName = $getValue('size_name');
-                $variantPrice = $getValue('variant_price');
-                $variantOutletPrice = $getValue('variant_outlet_price');
-                $variantQty = $getValue('variant_qty', 0);
-
-                $this->createCombinedVariant(
-                    $product,
-                    $colorName,
-                    $sizeName,
-                    $variantPrice !== null && $variantPrice !== '' ? (float) $variantPrice : null,
-                    $variantOutletPrice !== null && $variantOutletPrice !== '' ? (float) $variantOutletPrice : null,
-                    (int) $variantQty
-                );
-            }
+            $this->createOpeningStock($product);
+            $this->importVariantsFromGetter($product, array_keys($rowData), $getValue);
             DB::commit();
             return $product;
 
@@ -746,34 +669,15 @@ class ProductsImport
             'errors' => [],
             'created_product_ids' => [],
         ];
-        
-        if (!file_exists($filePath)) {
-            throw new \Exception('File not found: ' . $filePath);
-        }
-        
-        $handle = fopen($filePath, 'r');
-        if (!$handle) {
-            throw new \Exception('Could not open file');
-        }
-        
-        // Read header row
-        $headers = fgetcsv($handle);
-        if (!$headers) {
-            fclose($handle);
-            throw new \Exception('Could not read header row');
-        }
-        
-        // Clean headers
-        $headers = array_map('trim', $headers);
-        $headers = array_map('strtolower', $headers);
-        
-        // Map columns
+
+        $parsed = $this->readCsvFile($filePath);
+        $headers = array_map(static fn ($h): string => strtolower(trim((string) $h)), $parsed['headers']);
         $columnMap = $this->mapColumns($headers);
-        
+
         $rowNumber = 1;
-        while (($row = fgetcsv($handle)) !== false) {
+        foreach ($parsed['rows'] as $row) {
             $rowNumber++;
-            
+
             try {
                 $status = $this->processRow($row, $columnMap);
                 if ($status === 'skipped') {
@@ -784,25 +688,22 @@ class ProductsImport
                         $results['created_product_ids'][] = (int) $status->id;
                     }
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $results['failed']++;
                 $results['errors'][] = "Row {$rowNumber}: " . $e->getMessage();
                 Log::error("Import Error Row {$rowNumber}: " . $e->getMessage());
             }
-            
-            // Clear memory periodically
+
             if ($rowNumber % 100 === 0) {
                 gc_collect_cycles();
             }
         }
-        
-        fclose($handle);
 
         $results['created_product_ids'] = array_values(array_unique(array_filter(
             array_map(static fn ($id): int => (int) $id, $results['created_product_ids']),
             static fn ($id): bool => $id > 0
         )));
-        
+
         return $results;
     }
     
@@ -813,7 +714,7 @@ class ProductsImport
         // Log::info('Received headers from file: ' . implode(', ', array_map('trim', $headers)));
         
         foreach ($headers as $index => $header) {
-            $header = strtolower(trim($header));
+            $header = strtolower(trim((string) preg_replace('/^\xEF\xBB\xBF/', '', (string) $header)));
             
             // Name
             if (in_array($header, ['name', 'product_name', 'product'])) {
@@ -890,16 +791,16 @@ class ProductsImport
             elseif (in_array($header, ['description', 'long_description', 'long_desc'])) {
                 $map['long_description'] = $index;
             }
-            elseif (in_array($header, ['purchase_price', 'cost_price', 'cost'])) {
+            elseif (in_array($header, ['purchase_price', 'unit_cost', 'unit_price', 'cost_price', 'cost', 'fob_price'])) {
                 $map['purchase_price'] = $index;
             }
-            elseif (in_array($header, ['price', 'sale_price', 'selling_price'])) {
+            elseif (in_array($header, ['price', 'sale_price', 'selling_price', 'sales_price', 'retail_price', 'outlet_customer_price'])) {
                 $map['price'] = $index;
             }
-            elseif (in_array($header, ['outlet_price', 'outlet'])) {
+            elseif (in_array($header, ['outlet_price', 'outlet', 'wholesale_price', 'whole_sale_price', 'b2b_price'])) {
                 $map['outlet_price'] = $index;
             }
-            elseif (in_array($header, ['qty', 'quantity', 'stock'])) {
+            elseif (in_array($header, ['qty', 'quantity', 'stock', 'opening_stock', 'total_qty'])) {
                 $map['qty'] = $index;
             }
             elseif (in_array($header, ['image', 'image_url', 'img', 'thumb_image', 'product_image'])) {
@@ -914,16 +815,22 @@ class ProductsImport
             elseif ($header === 'tax') {
                 $map['tax'] = $index;
             }
+            elseif (in_array($header, ['tax_type', 'taxtype'])) {
+                $map['tax_type'] = $index;
+            }
+            elseif (in_array($header, ['tax_rate', 'taxrate', 'tax_percent', 'tax_percentage'])) {
+                $map['tax_rate'] = $index;
+            }
             elseif (in_array($header, ['discount_type', 'discounttype'])) {
                 $map['discount_type'] = $index;
             }
             elseif (in_array($header, ['discount', 'discount_value'])) {
                 $map['discount'] = $index;
             }
-            elseif (in_array($header, ['vat_type', 'tax_type'])) {
+            elseif (in_array($header, ['vat_type', 'vattype'])) {
                 $map['vat_type'] = $index;
             }
-            elseif (in_array($header, ['vat_value', 'tax_value'])) {
+            elseif (in_array($header, ['vat_value', 'vatvalue', 'vat', 'vat_rate'])) {
                 $map['vat_value'] = $index;
             }
             elseif ($header === 'status') {
@@ -1133,8 +1040,12 @@ class ProductsImport
             $productTypeNameRaw = $getValue('product_type');
 
             // ========== Duplicate Check (OR Logic) ==========
-            $name = $getValue('name', 'Untitled Product');
+            $name = $getValue('name');
             $productNumber = $getValue('product_number');
+            if (empty($name)) {
+                DB::rollBack();
+                return 'skipped';
+            }
             
             $existingQuery = Product::query();
             $existingQuery->where(function($q) use ($name, $productNumber) {
@@ -1156,7 +1067,7 @@ class ProductsImport
             $product = new Product();
             $product->thumb_image = $imagePath;
             $product->name = $name;
-            $product->slug = Str::slug($name);
+            $product->slug = Str::slug($name) ?: Str::random(8);
             $product->category_id = $categoryId;
             $product->sub_category_id = $subCategoryId;
             $product->child_category_id = $childCategoryId;
@@ -1172,155 +1083,17 @@ class ProductsImport
             }
             $product->product_number = $productNumber;
             $product->long_description = $getValue('long_description');
-            $product->purchase_price = floatval($getValue('purchase_price', 0));
-            $product->price = floatval($getValue('price', 0));
-            $product->outlet_price = floatval($getValue('outlet_price', 0));
             $product->barcode = $getValue('barcode');
             $product->self_number = $getValue('self_number');
             $product->custom_label = $getValue('custom_label');
             $product->status = intval($getValue('status', 1));
-            $product->raw_material_cost = floatval($getValue('raw_material_cost', 0));
-            $product->transport_cost = floatval($getValue('transport_cost', 0));
-            $product->tax = floatval($getValue('tax', 0));
-            $discountType = strtolower(trim((string) $getValue('discount_type', '')));
-            $discountValue = max(0, floatval($getValue('discount', 0)));
-            if (!in_array($discountType, ['flat', 'percent'], true) || $discountValue <= 0) {
-                $discountType = null;
-                $discountValue = 0;
-            } elseif ($discountType === 'percent' && $discountValue > 100) {
-                $discountValue = 100;
-            }
-
-            $vatType = strtolower(trim((string) $getValue('vat_type', '')));
-            $vatValue = max(0, floatval($getValue('vat_value', 0)));
-            if (!in_array($vatType, ['flat', 'percent'], true) || $vatValue <= 0) {
-                $vatType = null;
-                $vatValue = null;
-            } elseif ($vatType === 'percent' && $vatValue > 100) {
-                $vatValue = 100;
-            }
-
-            $product->discount_type = $discountType;
-            $product->discount = $discountValue;
-            $product->vat_type = $vatType;
-            $product->vat_value = $vatValue;
             $product->minimum_order_qty = max(1, intval($getValue('minimum_order_qty', 1)));
-            $product->qty = intval($getValue('qty', 0));
+            $product->qty = max(0, intval($this->parseDecimal($getValue('qty'), 0.0)));
+            $this->applyPricingAndTax($product, $getValue);
             $product->save();
 
-            // ========== Handle Product Opening Stock ==========
-            if ($product->qty > 0) {
-                $stock = InventoryStock::firstOrCreate([
-                    'product_id' => $product->id,
-                    'variant_id' => null,
-                    'outlet_id' => 1
-                ]);
-                $stock->increment('quantity', $product->qty);
-
-                StockLedger::create([
-                    'product_id' => $product->id,
-                    'variant_id' => null,
-                    'outlet_id' => 1,
-                    'reference_type' => 'opening',
-                    'reference_id' => $product->id,
-                    'in_qty' => $product->qty,
-                    'out_qty' => 0,
-                    'balance_qty' => $stock->quantity,
-                    'date' => date('Y-m-d')
-                ]);
-            }
-
-            // ========== Handle Combined Variants (color + size pair) ==========
-            $variantsAddedCount = 0;
-            $variantIndexes = $this->collectVariantIndexes(array_keys($columnMap));
-            $lastColorName = null;
-            $lastSizeName = null;
-
-            foreach ($variantIndexes as $i) {
-                $varColorName = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_color_name',
-                    'variant_{i}_color',
-                    'color_name_{i}',
-                    'color_{i}',
-                ]);
-                $varSizeName = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_size_name',
-                    'variant_{i}_size',
-                    'size_name_{i}',
-                    'size_{i}',
-                ]);
-
-                if (($varColorName === null || $varColorName === '') && $varSizeName !== null && $lastColorName !== null) {
-                    $varColorName = $lastColorName;
-                }
-                if (($varSizeName === null || $varSizeName === '') && $varColorName !== null && $lastSizeName !== null) {
-                    $varSizeName = $lastSizeName;
-                }
-                if ($varColorName !== null && $varColorName !== '') {
-                    $lastColorName = $varColorName;
-                }
-                if ($varSizeName !== null && $varSizeName !== '') {
-                    $lastSizeName = $varSizeName;
-                }
-
-                $varQtyRaw = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_qty',
-                    'variant_{i}_quantity',
-                    'variant_{i}_stock',
-                    'qty_{i}',
-                    'quantity_{i}',
-                    'stock_{i}',
-                    'variant_{i}_size_qty',
-                ]);
-                $varOutletPriceRaw = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_outlet_price',
-                    'variant_{i}_outlet',
-                    'variant_{i}_wholesale_price',
-                    'variant_{i}_whole_sale_price',
-                    'outlet_price_{i}',
-                    'outlet_{i}',
-                    'wholesale_price_{i}',
-                    'whole_sale_price_{i}',
-                ]);
-                $varPriceRaw = $this->getVariantFieldValue($getValue, $i, [
-                    'variant_{i}_price',
-                    'variant_{i}_selling_price',
-                    'price_{i}',
-                    'selling_price_{i}',
-                    'variant_{i}_size_price',
-                ]);
-
-                $created = $this->createCombinedVariant(
-                    $product,
-                    $varColorName,
-                    $varSizeName,
-                    $varPriceRaw !== null ? (float) $varPriceRaw : null,
-                    $varOutletPriceRaw !== null ? (float) $varOutletPriceRaw : null,
-                    $varQtyRaw !== null ? (int) $varQtyRaw : 0
-                );
-
-                if ($created) {
-                    $variantsAddedCount++;
-                }
-            }
-            
-            // Old format fallback
-            if ($variantsAddedCount === 0) {
-                $colorName = $getValue('color_name');
-                $sizeName = $getValue('size_name');
-                $variantPrice = $getValue('variant_price');
-                $variantOutletPrice = $getValue('variant_outlet_price');
-                $variantQty = $getValue('variant_qty', 0);
-
-                $this->createCombinedVariant(
-                    $product,
-                    $colorName,
-                    $sizeName,
-                    $variantPrice !== null && $variantPrice !== '' ? (float) $variantPrice : null,
-                    $variantOutletPrice !== null && $variantOutletPrice !== '' ? (float) $variantOutletPrice : null,
-                    (int) $variantQty
-                );
-            }
+            $this->createOpeningStock($product);
+            $this->importVariantsFromGetter($product, array_keys($columnMap), $getValue);
 
             DB::commit();
             return $product;
@@ -1328,6 +1101,182 @@ class ProductsImport
         } catch (\Exception $e) {
             DB::rollBack();
             throw $e;
+        }
+    }
+
+    /**
+     * Normalize and assign pricing, independent Product tax, discount, and VAT attributes.
+     */
+    private function applyPricingAndTax(Product $product, callable $getValue): void
+    {
+        $parsedPurchasePrice = $this->parseDecimal($getValue('purchase_price'), 0.0);
+        $product->price = $this->parseDecimal($getValue('price'), 0.0);
+        $product->outlet_price = $this->parseDecimal($getValue('outlet_price'), 0.0);
+
+        $pricingTaxService = app(ProductPricingTaxService::class);
+        $rawMat = max(0.0, $this->parseDecimal($getValue('raw_material_cost'), 0.0));
+        $transCost = max(0.0, $this->parseDecimal($getValue('transport_cost'), 0.0));
+
+        $taxRateRaw = $getValue('tax_rate');
+        $taxAmountRaw = $getValue('tax');
+        $taxConfig = $pricingTaxService->normalizeProductTaxInput(
+            $getValue('tax_type'),
+            $taxRateRaw !== null && $taxRateRaw !== '' ? $this->parseDecimal($taxRateRaw, 0.0) : null,
+            $taxAmountRaw !== null && $taxAmountRaw !== '' ? $this->parseDecimal($taxAmountRaw, 0.0) : null
+        );
+
+        // Keep fallback aligned with independent Product Tax (tax is already its final amount)
+        if ($parsedPurchasePrice <= 0.0 && ($rawMat + $transCost) > 0.0) {
+            $parsedPurchasePrice = round($rawMat + $transCost + $taxConfig['tax'], 2);
+        }
+
+        $product->purchase_price = $parsedPurchasePrice;
+        $product->raw_material_cost = $rawMat;
+        $product->transport_cost = $transCost;
+        $product->tax_id = $taxConfig['tax_id'];
+        $product->tax_type = $taxConfig['tax_type'];
+        $product->tax_rate = $taxConfig['tax_rate'];
+        $product->tax = $taxConfig['tax'];
+
+        $discountConfig = $pricingTaxService->normalizeDiscountInput(
+            $getValue('discount_type'),
+            $this->parseDecimal($getValue('discount'), 0.0)
+        );
+        $vatConfig = $pricingTaxService->normalizeVatInput(
+            $getValue('vat_type'),
+            $this->parseDecimal($getValue('vat_value'), 0.0)
+        );
+
+        $product->discount_type = $discountConfig['type'];
+        $product->discount = $discountConfig['value'];
+        $product->vat_type = $vatConfig['type'];
+        $product->vat_value = $vatConfig['value'];
+    }
+
+    /**
+     * Record initial warehouse stock and ledger entry when product opening qty > 0.
+     */
+    private function createOpeningStock(Product $product): void
+    {
+        if ($product->qty <= 0) {
+            return;
+        }
+
+        $stock = InventoryStock::firstOrCreate([
+            'product_id' => $product->id,
+            'variant_id' => null,
+            'outlet_id' => 1,
+        ]);
+        $stock->increment('quantity', $product->qty);
+
+        StockLedger::create([
+            'product_id' => $product->id,
+            'variant_id' => null,
+            'outlet_id' => 1,
+            'reference_type' => 'opening',
+            'reference_id' => $product->id,
+            'in_qty' => $product->qty,
+            'out_qty' => 0,
+            'balance_qty' => $stock->quantity,
+            'date' => date('Y-m-d'),
+        ]);
+    }
+
+    /**
+     * Create combined color/size variants (or single fallback variant) with formatted number parsing.
+     *
+     * @param array<int, string> $availableKeys
+     */
+    private function importVariantsFromGetter(Product $product, array $availableKeys, callable $getValue): void
+    {
+        $variantsAddedCount = 0;
+        $variantIndexes = $this->collectVariantIndexes($availableKeys);
+        $lastColorName = null;
+        $lastSizeName = null;
+
+        foreach ($variantIndexes as $i) {
+            $varColorName = $this->getVariantFieldValue($getValue, $i, [
+                'variant_{i}_color_name',
+                'variant_{i}_color',
+                'color_name_{i}',
+                'color_{i}',
+            ]);
+            $varSizeName = $this->getVariantFieldValue($getValue, $i, [
+                'variant_{i}_size_name',
+                'variant_{i}_size',
+                'size_name_{i}',
+                'size_{i}',
+            ]);
+
+            if (($varColorName === null || $varColorName === '') && $varSizeName !== null && $lastColorName !== null) {
+                $varColorName = $lastColorName;
+            }
+            if (($varSizeName === null || $varSizeName === '') && $varColorName !== null && $lastSizeName !== null) {
+                $varSizeName = $lastSizeName;
+            }
+            if ($varColorName !== null && $varColorName !== '') {
+                $lastColorName = $varColorName;
+            }
+            if ($varSizeName !== null && $varSizeName !== '') {
+                $lastSizeName = $varSizeName;
+            }
+
+            $varQtyRaw = $this->getVariantFieldValue($getValue, $i, [
+                'variant_{i}_qty',
+                'variant_{i}_quantity',
+                'variant_{i}_stock',
+                'qty_{i}',
+                'quantity_{i}',
+                'stock_{i}',
+                'variant_{i}_size_qty',
+            ]);
+            $varOutletPriceRaw = $this->getVariantFieldValue($getValue, $i, [
+                'variant_{i}_outlet_price',
+                'variant_{i}_outlet',
+                'variant_{i}_wholesale_price',
+                'variant_{i}_whole_sale_price',
+                'outlet_price_{i}',
+                'outlet_{i}',
+                'wholesale_price_{i}',
+                'whole_sale_price_{i}',
+            ]);
+            $varPriceRaw = $this->getVariantFieldValue($getValue, $i, [
+                'variant_{i}_price',
+                'variant_{i}_selling_price',
+                'price_{i}',
+                'selling_price_{i}',
+                'variant_{i}_size_price',
+            ]);
+
+            $created = $this->createCombinedVariant(
+                $product,
+                $varColorName,
+                $varSizeName,
+                $varPriceRaw !== null && $varPriceRaw !== '' ? $this->parseDecimal($varPriceRaw, 0.0) : null,
+                $varOutletPriceRaw !== null && $varOutletPriceRaw !== '' ? $this->parseDecimal($varOutletPriceRaw, 0.0) : null,
+                $varQtyRaw !== null && $varQtyRaw !== '' ? max(0, intval($this->parseDecimal($varQtyRaw, 0.0))) : 0
+            );
+
+            if ($created) {
+                $variantsAddedCount++;
+            }
+        }
+
+        if ($variantsAddedCount === 0) {
+            $colorName = $getValue('color_name');
+            $sizeName = $getValue('size_name');
+            $variantPrice = $getValue('variant_price');
+            $variantOutletPrice = $getValue('variant_outlet_price');
+            $variantQty = $getValue('variant_qty', 0);
+
+            $this->createCombinedVariant(
+                $product,
+                $colorName,
+                $sizeName,
+                $variantPrice !== null && $variantPrice !== '' ? $this->parseDecimal($variantPrice, 0.0) : null,
+                $variantOutletPrice !== null && $variantOutletPrice !== '' ? $this->parseDecimal($variantOutletPrice, 0.0) : null,
+                max(0, intval($this->parseDecimal($variantQty, 0.0)))
+            );
         }
     }
 

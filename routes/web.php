@@ -108,11 +108,12 @@ Route::middleware('auth')->group(function () {
 
     // Sample file download route (public)
     Route::get('/sample/{filename}', function ($filename) {
-        $path = 'sample/'.$filename;
-        if (Storage::disk('public')->exists($path)) {
+        $safeFilename = basename((string) $filename);
+        $path = 'sample/' . $safeFilename;
+        if ($safeFilename !== '' && Storage::disk('public')->exists($path)) {
             $file = Storage::disk('public')->path($path);
 
-            return response()->download($file, $filename);
+            return response()->download($file, $safeFilename);
         }
         abort(404);
     })->name('admin.products.sample.download');

@@ -55,8 +55,8 @@
                                 <i class="fas fa-crown text-warning mr-2" style="font-size:18px;"></i>All Customers by Order Value
                             </h4>
                             <div class="d-flex align-items-center flex-row flex-nowrap" style="gap:10px;" id="tc-filter-bar">
-                                <div class="position-relative" style="width:230px;">
-                                    <input type="text" id="tc-search" class="form-control form-control-sm pr-4" placeholder="Search customer, email..." value="{{ request('search') }}" style="height:38px; border-radius:6px; font-size:13px;">
+                                <div class="position-relative" style="width:260px;">
+                                    <input type="text" id="tc-search" class="form-control form-control-sm pr-4" placeholder="Search name, CVR, email..." value="{{ request('search') }}" style="height:38px; border-radius:6px; font-size:13px;">
                                     <i class="fas fa-search position-absolute text-muted" style="right:12px; top:12px; font-size:13px; pointer-events:none;"></i>
                                 </div>
                                 <select id="tc-year" class="form-control form-control-sm" style="width:120px; height:38px; border-radius:6px; font-size:13px;">

@@ -48,14 +48,18 @@
                                             @endforeach
                                         </select>
                                     </div>
-                                    <div class="form-group col-md-6">
+                                    <div class="form-group col-md-4">
                                         <label class="font-weight-bold text-dark">Status</label>
                                         <select class="form-control" name="status" style="border-radius: 8px;">
                                             <option {{ $user->status == 1 ? 'selected' : '' }} value="1">Active</option>
                                             <option {{ $user->status == 0 ? 'selected' : '' }} value="0">Inactive</option>
                                         </select>
                                     </div>
-                                    <div class="form-group col-md-6">
+                                    <div class="form-group col-md-4">
+                                        <label class="font-weight-bold text-dark" for="cvr_number">Company CVR Number</label>
+                                        <input type="text" id="cvr_number" class="form-control" name="cvr_number" value="{{ old('cvr_number') ?? $user->cvr_number }}" placeholder="e.g. DK-12345678" style="border-radius: 8px;">
+                                    </div>
+                                    <div class="form-group col-md-4">
                                         <label class="font-weight-bold text-dark">Profile Image</label>
                                         <input type="file" class="form-control" name="image" style="border-radius: 8px;">
                                         @if($user->image)

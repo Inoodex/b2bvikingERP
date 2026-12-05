@@ -103,6 +103,12 @@
                                     <small class="text-muted">These vendors will receive the RFQ.</small>
                                 </div>
 
+                                <div class="form-group">
+                                    <label>Technical Specification / Comments <small class="text-muted">(Optional)</small></label>
+                                    <textarea name="specification" class="form-control" rows="3" placeholder="Enter material grade, packaging requirements, delivery terms, dimensions, or special vendor instructions...">{{ old('specification') }}</textarea>
+                                    <small class="text-muted">Included in supplier RFQ details, PDF, and email notifications.</small>
+                                </div>
+
                                 <hr>
                                 <div class="d-flex align-items-center justify-content-between flex-wrap mb-3" style="gap: 12px;">
                                     <div class="d-flex align-items-center" style="gap: 12px;">

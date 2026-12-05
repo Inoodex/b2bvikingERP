@@ -24,6 +24,7 @@ use App\Jobs\GenerateStockReportPdfJob;
 use App\Jobs\GenerateExpectedStockReportPdfJob;
 use App\Jobs\GenerateProcurementReportPdfJob;
 use App\Jobs\GenerateAuditReportPdfJob;
+use App\Services\Reports\TopCustomersReportService;
 use App\Traits\HasEphemeralPdfReports;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Brian2694\Toastr\Facades\Toastr;
@@ -191,70 +192,15 @@ class ReportController extends Controller implements HasMiddleware
      * Top Customers — Full paginated list ordered by total value
      * Supports Year/Month filter + Monthly Trend tab
      */
-    public function topCustomers(Request $request)
+    public function topCustomers(Request $request, TopCustomersReportService $reportService)
     {
-        $query = Order::where('status', 'completed')
-            ->has('user')
-            ->selectRaw('
-                user_id,
-                COUNT(*) as total_orders,
-                COALESCE(SUM(total_amount), 0) as total_value
-            ')
-            ->with('user:id,name,outlet_name,email')
-            ->groupBy('user_id');
-
-        if ($request->filled('search')) {
-            $query->whereHas('user', fn($q) => $q
-                ->where('name', 'like', '%' . $request->search . '%')
-                ->orWhere('outlet_name', 'like', '%' . $request->search . '%')
-                ->orWhere('email', 'like', '%' . $request->search . '%')
-            );
-        }
-
-        // Year / Month filter for All Customers tab
-        if ($request->filled('year')) {
-            $query->whereYear('placed_at', $request->year);
-        }
-        if ($request->filled('month')) {
-            $query->whereMonth('placed_at', $request->month);
-        }
-
-        // Grand totals (respects year/month filter)
-        $grandQuery = Order::where('status', 'completed')->has('user');
-        if ($request->filled('year'))  $grandQuery->whereYear('placed_at', $request->year);
-        if ($request->filled('month')) $grandQuery->whereMonth('placed_at', $request->month);
-
-        $grandTotals = $grandQuery->selectRaw('
-            COUNT(DISTINCT user_id) as total_customers,
-            COUNT(*) as grand_total_orders,
-            COALESCE(SUM(total_amount), 0) as grand_total_value
-        ')->first();
-
-        $customers = $query->orderByDesc('total_value')->paginate(30)->withQueryString();
-
-        // Available years for filter dropdown
-        $availableYears = Order::where('status', 'completed')
-            ->selectRaw('YEAR(placed_at) as year')
-            ->distinct()
-            ->orderByDesc('year')
-            ->pluck('year');
-
-        $settings = GeneralSetting::first();
-
-        // Monthly Trend — all customers grouped by month (skipped for AJAX)
-        $monthlyTrend = collect(); // commented out for now — activate when needed
-        // $monthlyTrend = Order::where('status', 'completed')
-        //     ->has('user')
-        //     ->selectRaw("DATE_FORMAT(placed_at, '%Y-%m') as month, user_id, COUNT(*) as total_orders, COALESCE(SUM(total_amount), 0) as total_value")
-        //     ->with('user:id,name,outlet_name,email')
-        //     ->groupBy('month', 'user_id')
-        //     ->orderBy('month', 'desc')->orderByDesc('total_value')
-        //     ->get()->groupBy('month');
+        $data = $reportService->getReportData($request);
+        $customers = $data['customers'];
+        $grandTotals = $data['grandTotals'];
+        $settings = $data['settings'];
 
         if ($request->ajax()) {
-            $tableHtml = view('backend.reports.partials.top_customers_table',
-                compact('customers', 'settings')
-            )->render();
+            $tableHtml = view('backend.reports.partials.top_customers_table', compact('customers', 'settings'))->render();
 
             $paginationHtml = $customers->links()->render();
 
@@ -270,10 +216,7 @@ class ReportController extends Controller implements HasMiddleware
             ]);
         }
 
-        return view('backend.reports.top_customers', compact(
-            'customers', 'grandTotals', 'settings',
-            'monthlyTrend', 'availableYears'
-        ));
+        return view('backend.reports.top_customers', $data);
     }
 
     /**

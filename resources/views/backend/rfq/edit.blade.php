@@ -103,6 +103,11 @@
                                     <input type="date" name="due_date" class="form-control font-weight-bold" value="{{ $rfq->due_date ? \Carbon\Carbon::parse($rfq->due_date)->format('Y-m-d') : \Carbon\Carbon::now()->addDays(7)->format('Y-m-d') }}" required>
                                 </div>
 
+                                <div class="form-group">
+                                    <label class="font-weight-bold text-dark"><i class="fas fa-comment-alt text-primary mr-1"></i> Technical Specification / Comments</label>
+                                    <textarea name="specification" class="form-control" rows="4" placeholder="Enter product specifications, packaging instructions, or vendor comments...">{{ old('specification', $rfq->specification) }}</textarea>
+                                </div>
+
                                 <div class="alert alert-light border mb-0">
                                     <small class="text-muted d-block"><i class="fas fa-info-circle text-info mr-1"></i> Select invited vendors on the right side. All selected vendors will receive RFQ updates.</small>
                                 </div>

@@ -142,12 +142,37 @@
                 </h3>
             </div>
             <div class="pt-2 mt-2" style="border-top: 1px solid #f1f5f9;">
-                <div class="d-flex justify-content-between align-items-center" style="font-size: 11px;">
-                    <span class="text-muted" style="font-size: 10.5px;" title="Operating Expenses & COGS: {!! formatWithCurrency($cogs) !!}">Net Profit: <strong class="text-dark">kr. {{ $grossProfit >= 1000000 ? number_format($grossProfit / 1000000, 2) . 'M' : number_format($grossProfit, 0) }}</strong></span>
-                    <span class="badge font-weight-bold px-1.5 py-0.5" style="font-size: 9.5px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px;">
-                        {{ $grossMarginPct }}% Margin
+                <div class="d-flex justify-content-between align-items-center flex-wrap" style="font-size: 11px; gap: 4px;">
+                    <span class="text-muted" style="font-size: 10.5px;" title="Period: {{ $currentPeriodRangeLabel ?? 'All Time' }} | COGS & Expenses: {!! formatWithCurrency($cogs) !!}">
+                        Gross Profit: <strong class="text-dark">kr. {{ $grossProfit >= 1000000 ? number_format($grossProfit / 1000000, 2) . 'M' : number_format($grossProfit, 0) }}</strong>
                     </span>
+                    <div class="d-flex align-items-center" style="gap: 4px;">
+                        <span class="badge font-weight-bold px-1.5 py-0.5" style="font-size: 9.5px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 4px;">
+                            {{ $grossMarginPct }}% Margin
+                        </span>
+                        @if(isset($grossProfitGrowthPct) && $grossProfitGrowthPct !== null)
+                            @php
+                                $isUp = $grossProfitGrowthPct >= 0;
+                                $prevFormatted = 'kr. ' . number_format((float) ($previousGrossProfit ?? 0), 0);
+                            @endphp
+                            <span class="badge font-weight-bold px-1.5 py-0.5"
+                                  style="font-size: 9.5px; background: {{ $isUp ? '#ecfdf5' : '#fef2f2' }}; color: {{ $isUp ? '#047857' : '#b91c1c' }}; border: 1px solid {{ $isUp ? '#a7f3d0' : '#fecaca' }}; border-radius: 4px;"
+                                  title="Current ({{ $currentPeriodRangeLabel }}): kr. {{ number_format($grossProfit, 2) }} | Previous ({{ $previousPeriodRangeLabel }}): {{ $prevFormatted }}">
+                                {{ $isUp ? '▲' : '▼' }} {{ $isUp ? '+' : '' }}{{ $grossProfitGrowthPct }}% {{ $growthPeriodLabel }}
+                            </span>
+                        @endif
+                    </div>
                 </div>
+                @if(isset($previousGrossProfit) && $previousGrossProfit !== null)
+                    <div class="text-muted mt-1" style="font-size: 10px;">
+                        Prev ({{ $previousPeriodRangeLabel }}): <strong class="text-dark">kr. {{ number_format((float) $previousGrossProfit, 0) }}</strong>
+                        @if(isset($grossProfitDelta))
+                            <span class="{{ $grossProfitDelta >= 0 ? 'text-success' : 'text-danger' }} ml-1 font-weight-bold">
+                                ({{ $grossProfitDelta >= 0 ? '+' : '' }}kr. {{ number_format($grossProfitDelta, 0) }})
+                            </span>
+                        @endif
+                    </div>
+                @endif
             </div>
         </div>
 

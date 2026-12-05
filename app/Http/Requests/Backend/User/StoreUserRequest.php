@@ -27,6 +27,7 @@ class StoreUserRequest extends FormRequest
             'name' => ['required', 'max:255'],
             'email' => ['required', 'email', 'unique:users,email'],
             'phone' => ['nullable', 'max:255'],
+            'cvr_number' => ['nullable', 'string', 'max:50'],
             'password' => ['required', 'min:8'],
             'status' => ['required', 'boolean'],
             'user_role' => ['required', 'exists:roles,id'],
