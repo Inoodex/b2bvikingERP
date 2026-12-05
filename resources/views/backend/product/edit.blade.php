@@ -185,10 +185,10 @@
 
                                 <div class="row">
                                     <div class="form-group col-md-4">
-                                        <label>Status</label>
+                                        <label>Catalog Status (Sales Visibility)</label>
                                         <select class="form-control" name="status">
-                                            <option {{ $product->status == 1 ? 'selected' : '' }} value="1">Active</option>
-                                            <option {{ $product->status == 0 ? 'selected' : '' }} value="0">Inactive</option>
+                                            <option {{ $product->status == 1 ? 'selected' : '' }} value="1">Active (Visible)</option>
+                                            <option {{ $product->status == 0 ? 'selected' : '' }} value="0">Inactive (Hidden)</option>
                                         </select>
                                     </div>
                                     <div class="form-group col-md-4" id="product-stock-group">
@@ -199,6 +199,25 @@
                                         <label>Minimum Order Quantity</label>
                                         <input type="number" class="form-control" name="minimum_order_qty" value="{{ old('minimum_order_qty', $product->minimum_order_qty ?? 1) }}">
                                         <small class="text-muted">Minimum quantity that can be ordered.</small>
+                                    </div>
+                                </div>
+
+                                <div class="row">
+                                    <div class="form-group col-md-4">
+                                        <label class="font-weight-bold text-dark"><i class="fas fa-dolly text-primary mr-1"></i> Procurement / Re-Order Status</label>
+                                        <select class="form-control" name="procurement_status">
+                                            <option value="active" {{ old('procurement_status', $product->procurement_status ?? 'active') == 'active' ? 'selected' : '' }}>🟢 Active for Re-Order</option>
+                                            <option value="do_not_order" {{ old('procurement_status', $product->procurement_status) == 'do_not_order' ? 'selected' : '' }}>🟡 Do Not Re-Order / Phase Out</option>
+                                            <option value="discontinued" {{ old('procurement_status', $product->procurement_status) == 'discontinued' ? 'selected' : '' }}>🔴 Discontinued / Terminated</option>
+                                        </select>
+                                        <small class="form-text text-muted">Controls purchasing order eligibility.</small>
+                                    </div>
+                                    <div class="form-group col-md-8">
+                                        <label class="font-weight-bold text-dark"><i class="fas fa-comment-dots text-info mr-1"></i> Procurement Note / Reason</label>
+                                        <input type="text" class="form-control" name="procurement_note" 
+                                            placeholder="e.g. Discontinued by factory, poor quality, phase out remaining inventory..." 
+                                            value="{{ old('procurement_note', $product->procurement_note) }}">
+                                        <small class="form-text text-muted">Internal note displayed to purchasing managers and admins.</small>
                                     </div>
                                 </div>
 
@@ -331,7 +350,7 @@
                              id="headingStockMovement"
                              style="cursor: pointer; user-select: none; transition: all 0.2s ease;">
                             <div class="d-flex align-items-center">
-                                <div class="mr-3" style="width: 42px; height: 42px; border-radius: 10px; background: rgba(103, 119, 239, 0.1); display: flex; align-items: center; justify-content: center; color: #6777ef; font-size: 19px;">
+                                <div class="mr-3" style="width: 42px; height: 42px; border-radius: 10px; background: rgba(37, 99, 235, 0.1); display: flex; align-items: center; justify-content: center; color: #2563eb; font-size: 19px;">
                                     <i class="fas fa-history"></i>
                                 </div>
                                 <div>
@@ -745,7 +764,7 @@
                         text: "This customer/outlet override will be removed. The entity will revert to seeing actual warehouse stock.",
                         icon: "warning",
                         showCancelButton: true,
-                        confirmButtonColor: "#ef4444",
+                        confirmButtonColor: "#E11835",
                         cancelButtonColor: "#64748b",
                         confirmButtonText: "<i class='fas fa-trash-alt mr-1'></i> Yes, remove it!",
                         cancelButtonText: "Cancel",

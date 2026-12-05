@@ -7,6 +7,7 @@
     'currencyIcon' => 'Tk',
     'isOutletUser' => false,
     'isStandardUser' => false,
+    'isPopular' => false,
     'alpineComponent' => 'productCardItem',
     'detailsUrl' => null,
 ])
@@ -49,7 +50,7 @@
                 @php
                     $productTypeLower = strtolower($productType);
                     if (str_contains($productTypeLower, 'upcoming')) {
-                        $badgeClass = 'border-amber-200 bg-amber-50 text-amber-600';
+                        $badgeClass = 'border-blue-200 bg-blue-50 text-blue-600';
                     } elseif (str_contains($productTypeLower, 'new') || str_contains($productTypeLower, 'arrival')) {
                         $badgeClass = 'border-emerald-200 bg-emerald-50 text-emerald-600';
                     } else {
@@ -58,6 +59,12 @@
                 @endphp
                 <span class="rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wider {{ $badgeClass }}">
                     {{ str_replace('_', ' ', $productType) }}
+                </span>
+            @endif
+            @if ($isPopular || (!empty($product['is_popular'])))
+                <span class="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-700 flex items-center gap-1 shadow-xs">
+                    <svg class="w-3 h-3 text-amber-500 inline shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M12.395 2.553a1 1 0 00-1.45-.385c-.345.23-.614.558-.822.88-.527.82-1.125 1.91-1.745 3.123C7.54 7.79 6.78 9.39 6.25 10.74c-.53 1.35-.75 2.56-.75 3.26 0 3.31 2.69 6 6 6s6-2.69 6-6c0-1.66-.67-3.16-1.76-4.24l-.17-.16c-.47-.44-.9-.81-1.3-1.19-.78-.75-1.45-1.55-1.87-2.857z" clip-rule="evenodd"></path></svg>
+                    Popular
                 </span>
             @endif
             @auth
@@ -191,7 +198,7 @@
                                 <p class="mt-1 break-words text-[9px] font-semibold leading-tight text-slate-400" x-text="`Max add: ${maxAddableQty}`"></p>
                             </template> --}}
                             <template x-if="(!hasVariants || selectedVariant) && currentStock > 0 && maxAddableQty === 0">
-                                <p class="mt-1 break-words text-[9px] font-semibold leading-tight text-amber-600" x-text="`MIM ${minimumOrderQty}, stock ${currentStock}`"></p>
+                                <p class="mt-1 break-words text-[9px] font-semibold leading-tight text-blue-600" x-text="`MIM ${minimumOrderQty}, stock ${currentStock}`"></p>
                             </template>
                         </div>
                     </div>
@@ -265,7 +272,7 @@
 <div class="rounded-md border border-slate-200 bg-black/3 p-3 text-[9.5px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
 
     <!-- লাইন ১: MIM + TOTAL IN CART (যদি থাকে) -->
-    <div class="flex justify-between items-center mb-1">
+    <div class="flex flex-wrap justify-between items-center gap-1 mb-1">
         <span>MIM: <span class="text-slate-800" x-text="minimumOrderQty"></span></span>
 
         {{-- <template x-if="inCartQty >= 0">
@@ -277,7 +284,7 @@
     </div>
 
     <!-- লাইন ২: THIS VARIANT + IN STOCK -->
-    <div class="flex justify-between items-center">
+    <div class="flex flex-wrap justify-between items-center gap-1">
 
         <!-- বাম দিক: variant specific qty — selected থাকলে সবসময় দেখাবে (0 হলেও) -->
         <template x-if="hasVariants">
