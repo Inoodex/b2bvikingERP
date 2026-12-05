@@ -1303,8 +1303,9 @@
                 applyPricingToRow(row);
             });
 
-            $(document).on('input', '.raw_material_cost, .tax_cost, .transport_cost', function() {
+            $(document).on('input change', '.raw_material_cost, .tax_rate_input, .tax_type_select, .transport_cost', function() {
                 let row = $(this).closest('tr');
+                syncRowTaxCost(row);
                 calculateLocalUnitCost(row);
                 calculateRowTotal(row);
                 applyPricingToRow(row);
@@ -1387,7 +1388,15 @@
                     <input type="number" class="form-control form-control-sm raw_material_cost text-center" name="items[${rowCount}][raw_material_cost]" value="${product.raw_material_cost || 0}" step="any" style="font-size: 0.8rem; height: 32px;">
                 </td>
                 <td class="align-middle text-center">
-                    <input type="number" class="form-control form-control-sm tax_cost text-center" name="items[${rowCount}][tax_cost]" value="${product.tax || 0}" step="any" style="font-size: 0.8rem; height: 32px;">
+                    <div class="d-flex align-items-center" style="gap: 3px;">
+                        <select class="form-control form-control-sm tax_type_select px-1" name="items[${rowCount}][tax_type]" style="width: 58px; font-size: 0.72rem; height: 32px;">
+                            <option value="flat" ${(product.tax_type || 'flat') === 'flat' ? 'selected' : ''}>Flat</option>
+                            <option value="percent" ${product.tax_type === 'percent' ? 'selected' : ''}>%</option>
+                        </select>
+                        <input type="number" class="form-control form-control-sm tax_rate_input text-center" name="items[${rowCount}][tax_rate]" value="${(product.tax_type === 'percent' && product.tax_rate > 0) ? product.tax_rate : (product.tax || 0)}" step="any" min="0" style="font-size: 0.8rem; height: 32px;">
+                    </div>
+                    <input type="hidden" class="tax_cost" name="items[${rowCount}][tax_cost]" value="${product.tax || 0}">
+                    <small class="text-muted tax_amount_preview d-block" style="font-size: 10px;"></small>
                 </td>
                 <td class="align-middle text-center">
                     <input type="number" class="form-control form-control-sm transport_cost text-center" name="items[${rowCount}][transport_cost]" value="${product.transport_cost || 0}" step="any" style="font-size: 0.8rem; height: 32px;">
@@ -1453,7 +1462,15 @@
                     <input type="number" class="form-control form-control-sm raw_material_cost text-center" name="items[${rowCount}][raw_material_cost]" value="${product.raw_material_cost || 0}" step="any" style="font-size: 0.8rem; height: 32px;">
                 </td>
                 <td class="align-middle text-center">
-                    <input type="number" class="form-control form-control-sm tax_cost text-center" name="items[${rowCount}][tax_cost]" value="${product.tax || 0}" step="any" style="font-size: 0.8rem; height: 32px;">
+                    <div class="d-flex align-items-center" style="gap: 3px;">
+                        <select class="form-control form-control-sm tax_type_select px-1" name="items[${rowCount}][tax_type]" style="width: 58px; font-size: 0.72rem; height: 32px;">
+                            <option value="flat" ${(product.tax_type || 'flat') === 'flat' ? 'selected' : ''}>Flat</option>
+                            <option value="percent" ${product.tax_type === 'percent' ? 'selected' : ''}>%</option>
+                        </select>
+                        <input type="number" class="form-control form-control-sm tax_rate_input text-center" name="items[${rowCount}][tax_rate]" value="${(product.tax_type === 'percent' && product.tax_rate > 0) ? product.tax_rate : (product.tax || 0)}" step="any" min="0" style="font-size: 0.8rem; height: 32px;">
+                    </div>
+                    <input type="hidden" class="tax_cost" name="items[${rowCount}][tax_cost]" value="${product.tax || 0}">
+                    <small class="text-muted tax_amount_preview d-block" style="font-size: 10px;"></small>
                 </td>
                 <td class="align-middle text-center">
                     <input type="number" class="form-control form-control-sm transport_cost text-center" name="items[${rowCount}][transport_cost]" value="${product.transport_cost || 0}" step="any" style="font-size: 0.8rem; height: 32px;">
@@ -1485,7 +1502,17 @@
             return pricingRules.find(r => parseInt(r.id) === parseInt(selectedPricingRuleId)) || null;
         }
 
+        function syncRowTaxCost(row) {
+            let rawMaterial = parseFloat(row.find('.raw_material_cost').val()) || 0;
+            let taxType = row.find('.tax_type_select').val() || 'flat';
+            let taxRate = parseFloat(row.find('.tax_rate_input').val()) || 0;
+            let taxCost = taxType === 'percent' ? ((rawMaterial * taxRate) / 100) : taxRate;
+            row.find('.tax_cost').val(taxCost.toFixed(2));
+            row.find('.tax_amount_preview').text(taxType === 'percent' ? (`= ${systemIcon}${taxCost.toFixed(2)}`) : '');
+        }
+
         function getLocalUnitCostNumber(row) {
+            syncRowTaxCost(row);
             let rawMaterial = parseFloat(row.find('.raw_material_cost').val()) || 0;
             let tax = parseFloat(row.find('.tax_cost').val()) || 0;
             let transport = parseFloat(row.find('.transport_cost').val()) || 0;
@@ -1509,10 +1536,7 @@
         }
 
         function calculateLocalUnitCost(row) {
-            let rawMaterial = parseFloat(row.find('.raw_material_cost').val()) || 0;
-            let tax = parseFloat(row.find('.tax_cost').val()) || 0;
-            let transport = parseFloat(row.find('.transport_cost').val()) || 0;
-            let totalLocalCost = rawMaterial + tax + transport;
+            let totalLocalCost = getLocalUnitCostNumber(row);
             row.find('.local_unit_cost').text(systemIcon + totalLocalCost.toFixed(2));
         }
 
@@ -1539,10 +1563,7 @@
                 let row = $(this);
                 let qty = parseFloat(row.find('.qty').val()) || 0;
                 let vendorCost = parseFloat(row.find('.unit_cost').val()) || 0;
-                let raw = parseFloat(row.find('.raw_material_cost').val()) || 0;
-                let tax = parseFloat(row.find('.tax_cost').val()) || 0;
-                let transport = parseFloat(row.find('.transport_cost').val()) || 0;
-                let localUnitCost = raw + tax + transport;
+                let localUnitCost = getLocalUnitCostNumber(row);
                 vendorTotal += qty * vendorCost;
                 systemTotal += localUnitCost * qty;
             });

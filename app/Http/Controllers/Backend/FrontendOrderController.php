@@ -73,33 +73,12 @@ class FrontendOrderController extends Controller
     /**
      * View order PI invoice in browser (HTML).
      */
-    public function piInvoice(Order $order)
+    public function piInvoice(Order $order, \App\Services\OrderPiInvoiceService $piService)
     {
-        $order->reconcileTotals();
-        $order->refresh();
-        $order->load([
-            'items.product.category',
-            'items.product.subCategory',
-            'items.product.childCategory',
-            'items.product.brand',
-            'items.product.vendor',
-            'items.product.unit',
-            'items.product.productType',
-            'items.variant.color',
-            'items.variant.size',
-            'user'
-        ]);
-        $settings = GeneralSetting::first();
+        $data = $piService->prepareViewData($order, reconcile: true, forPdf: false);
+        $data['downloadUrl'] = route('admin.orders.pi-invoice.download', $order->id);
 
-        // Filter items to only include those that have been issued
-        $issuedItems = $this->getIssuedItems($order);
-        $piInfo = PiInfoSupport::prepare($order->pi_info, $issuedItems, 'quantity');
-        $piTotals = PiInfoSupport::summarize($piInfo);
-        $hasSavedPiInfo = PiInfoSupport::hasContent($order->pi_info);
-
-        $downloadUrl = route('admin.orders.pi-invoice.download', $order->id);
-
-        return view('backend.orders.pi_invoice', compact('order', 'settings', 'piInfo', 'piTotals', 'hasSavedPiInfo', 'downloadUrl', 'issuedItems'));
+        return view('backend.orders.pi_invoice', $data);
     }
 
     /**
@@ -150,10 +129,12 @@ class FrontendOrderController extends Controller
         $order->pi_info = PiInfoSupport::sanitizePayload($validated);
         $order->save();
 
-        $path = 'invoices/pi-invoice-' . $order->order_no . '.pdf';
+        $piService = app(\App\Services\OrderPiInvoiceService::class);
+        $path = $piService->getStoragePath($order);
         if (\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
             \Illuminate\Support\Facades\Storage::disk('public')->delete($path);
         }
+        $piService->generateAndStorePdf($order);
 
         $this->notifyPiReady($order);
 
@@ -184,21 +165,15 @@ class FrontendOrderController extends Controller
     /**
      * Download order PI invoice as PDF.
      */
-    public function downloadPiInvoice(Order $order)
+    public function downloadPiInvoice(Order $order, \App\Services\OrderPiInvoiceService $piService)
     {
-        $path = 'invoices/pi-invoice-' . $order->order_no . '.pdf';
-        
-        if (\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
-            return \Illuminate\Support\Facades\Storage::disk('public')->download($path);
+        $path = $piService->getStoragePath($order);
+
+        if (!\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
+            $piService->generateAndStorePdf($order);
         }
 
-        \App\Jobs\GeneratePdfJob::dispatch($order->id, 'pi_invoice', \Illuminate\Support\Facades\Auth::id());
-        
-        Toastr::info('PI Invoice is generating in the background. Please refresh and click download again after a minute.');
-        return redirect()->back();
-
-        // \App\Jobs\GeneratePdfJob::dispatchSync($order->id, 'pi_invoice', \Illuminate\Support\Facades\Auth::id());
-        // return \Illuminate\Support\Facades\Storage::disk('public')->download($path);
+        return \Illuminate\Support\Facades\Storage::disk('public')->download($path);
     }
 
     /**

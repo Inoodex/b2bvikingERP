@@ -27,6 +27,7 @@ class UpdateUserRequest extends FormRequest
             'name' => ['required', 'max:255'],
             'email' => ['required', 'email', 'unique:users,email,' . $this->route('user')],
             'phone' => ['nullable', 'max:255'],
+            'cvr_number' => ['nullable', 'string', 'max:50'],
             'status' => ['required', 'boolean'],
             'user_role' => ['required', 'exists:roles,id'],
             'company_id' => ['nullable', 'exists:companies,id'],

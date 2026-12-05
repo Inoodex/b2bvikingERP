@@ -5,6 +5,7 @@
                 <tr>
                     <th class="pl-4" style="width:70px;">Rank</th>
                     <th>User / Outlet</th>
+                    <th>Company CVR</th>
                     <th>Email</th>
                     <th class="text-right pr-4">Total Value</th>
                     <th class="text-center">Total Orders</th>
@@ -15,6 +16,7 @@
                 @foreach($customers as $i => $customer)
                     @php
                         $displayName = optional($customer->user)->outlet_name ?: (optional($customer->user)->name ?? 'N/A');
+                        $cvrNumber   = optional($customer->user)->cvr_number ?: optional(optional($customer->user)->company)->vat_number;
                         $email       = optional($customer->user)->email ?? '—';
                         $rank        = ($customers->currentPage() - 1) * $customers->perPage() + $i + 1;
                     @endphp
@@ -34,6 +36,13 @@
                             <div class="font-weight-bold text-dark" style="font-size:14px;">{{ $displayName }}</div>
                             @if(optional($customer->user)->outlet_name && optional($customer->user)->name)
                                 <div class="text-muted" style="font-size:11px;"><i class="fas fa-user-circle mr-1"></i>{{ optional($customer->user)->name }}</div>
+                            @endif
+                        </td>
+                        <td class="text-dark" style="font-size:13px;">
+                            @if($cvrNumber)
+                                <span class="badge badge-light border text-dark font-weight-bold" style="font-family: monospace;">{{ $cvrNumber }}</span>
+                            @else
+                                <span class="text-muted">—</span>
                             @endif
                         </td>
                         <td class="text-muted" style="font-size:13px;">{{ $email }}</td>

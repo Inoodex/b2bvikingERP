@@ -24,6 +24,7 @@ class User extends Authenticatable
         'status',
         'role_id',
         'outlet_name',
+        'cvr_number',
         'address',
         'discount_type',
         'discount_value',

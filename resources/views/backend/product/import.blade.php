@@ -257,9 +257,21 @@
                                         <td>100</td>
                                     </tr>
                                     <tr>
+                                        <td>tax_type</td>
+                                        <td><span class="badge bg-secondary">No</span></td>
+                                        <td>Product Tax Type (percent / flat)</td>
+                                        <td>percent</td>
+                                    </tr>
+                                    <tr>
+                                        <td>tax_rate</td>
+                                        <td><span class="badge bg-secondary">No</span></td>
+                                        <td>Product Tax Rate / Value</td>
+                                        <td>3</td>
+                                    </tr>
+                                    <tr>
                                         <td>tax</td>
                                         <td><span class="badge bg-secondary">No</span></td>
-                                        <td>Tax</td>
+                                        <td>Tax (used if tax_rate is empty)</td>
                                         <td>50</td>
                                     </tr>
                                     <tr>
@@ -277,7 +289,7 @@
                                     <tr>
                                         <td>vat_type</td>
                                         <td><span class="badge bg-secondary">No</span></td>
-                                        <td>Product VAT Type (flat / percent), empty = dynamic default</td>
+                                        <td>Product VAT Type (flat / percent / exempt = Without VAT), empty = dynamic default</td>
                                         <td>percent</td>
                                     </tr>
                                     <tr>
@@ -373,16 +385,23 @@
                         $('#temp_path').val(response.temp_path);
                         $('#original_name').val(response.original_name);
                         
+                        const escapeHtml = (value) => String(value ?? '')
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;')
+                            .replace(/'/g, '&#39;');
+
                         // Find image column index
                         const imageColIndex = response.preview.headers.findIndex(h => {
-                            const header = h.toLowerCase().trim();
-                            return header === 'image' || header === 'img' || header === 'image_url';
+                            const header = String(h || '').toLowerCase().trim();
+                            return ['image', 'img', 'image_url', 'thumb_image', 'product_image'].includes(header);
                         });
                         
                         // Populate headers
                         let headHtml = '';
                         response.preview.headers.forEach(header => {
-                            headHtml += `<th class="text-nowrap">${header}</th>`;
+                            headHtml += `<th class="text-nowrap">${escapeHtml(header)}</th>`;
                         });
                         $('#preview-headers').html(headHtml);
                         
@@ -391,13 +410,14 @@
                         response.preview.data.forEach(row => {
                             bodyHtml += '<tr>';
                             row.forEach((cell, index) => {
-                                let content = cell || '';
-                                if (index === imageColIndex && content && (content.toString().startsWith('http') || content.toString().startsWith('data:'))) {
+                                let content = cell === null || cell === undefined ? '' : cell;
+                                const contentStr = content.toString();
+                                if (index === imageColIndex && contentStr && (contentStr.startsWith('http') || contentStr.startsWith('data:'))) {
                                     bodyHtml += `<td class="text-nowrap text-center">
-                                        <img src="${content}" alt="Preview" style="height: 50px; width: 50px; object-fit: cover; border-radius: 4px; border: 1px solid #ddd;">
+                                        <img src="${escapeHtml(contentStr)}" alt="Preview" style="height: 50px; width: 50px; object-fit: cover; border-radius: 4px; border: 1px solid #ddd;">
                                     </td>`;
                                 } else {
-                                    bodyHtml += `<td class="text-nowrap">${content}</td>`;
+                                    bodyHtml += `<td class="text-nowrap">${escapeHtml(contentStr)}</td>`;
                                 }
                             });
                             bodyHtml += '</tr>';
@@ -431,6 +451,15 @@
 
         // Cancel Preview
         $('#cancel-preview-btn').on('click', function() {
+            const tempPath = $('#temp_path').val();
+            if (tempPath) {
+                $.post("{{ route('admin.products.import.cancel') }}", {
+                    _token: "{{ csrf_token() }}",
+                    temp_path: tempPath
+                });
+            }
+            $('#temp_path').val('');
+            $('#original_name').val('');
             $('#preview-section').hide();
             $('#upload-section').show();
             $('#preview-btn').prop('disabled', false);
@@ -462,15 +491,18 @@
                     $('#loading-spinner').hide();
                     $('#confirm-import-btn').prop('disabled', false);
                     $('#cancel-preview-btn').show();
-                    alert(xhr.responseJSON.message || 'Import failed.');
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message)
+                        ? xhr.responseJSON.message
+                        : 'Import failed.';
+                    alert(msg);
                 }
             });
         });
 
         // File input validation
         $('#import_file_input').on('change', function() {
-            if (this.files[0] && this.files[0].size > 10 * 1024 * 1024) {
-                $('#file-error').text('File size must be less than 10MB');
+            if (this.files[0] && this.files[0].size > 200 * 1024 * 1024) {
+                $('#file-error').text('File size must be less than 200MB');
                 this.value = '';
             } else {
                 $('#file-error').text('');
