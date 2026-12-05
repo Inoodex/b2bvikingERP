@@ -1,8 +1,133 @@
 @extends('backend.layouts.master')
 @section('title', 'Vendor Payment Ledger — Accounts Payable')
 
+@push('css')
+<style>
+    .vendor-payment-overview {
+        overflow: hidden;
+        border: 1px solid #e8ebf0;
+        border-radius: 14px;
+        background: #fff;
+        box-shadow: 0 4px 16px rgba(31, 41, 55, 0.05);
+    }
+
+    .vendor-payment-overview .card-body {
+        padding: 16px 20px;
+    }
+
+    .vendor-payment-total-label {
+        color: #6b7280;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+    }
+
+    .vendor-payment-total {
+        margin: 3px 0 0;
+        color: #1f2937;
+        font-size: clamp(23px, 2.6vw, 30px);
+        font-weight: 700;
+        line-height: 1.2;
+        overflow-wrap: anywhere;
+    }
+
+    .vendor-payment-chart {
+        position: relative;
+        height: 92px;
+        margin-top: 8px;
+    }
+
+    .vendor-payment-quick-stat {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 64px;
+        padding: 10px 12px;
+        border: 1px solid #e8edf3;
+        border-radius: 10px;
+        background: #f8fafc;
+    }
+
+    .vendor-payment-quick-stat + .vendor-payment-quick-stat {
+        margin-top: 8px;
+    }
+
+    .vendor-payment-quick-stat-icon {
+        display: flex;
+        width: 34px;
+        height: 34px;
+        flex: 0 0 34px;
+        align-items: center;
+        justify-content: center;
+        border-radius: 9px;
+        background: #eaf1ff;
+        color: #2563eb;
+    }
+
+    .vendor-payment-quick-stat-label {
+        display: block;
+        color: #6b7280;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.35px;
+        text-transform: uppercase;
+    }
+
+    .vendor-payment-quick-stat-value {
+        display: block;
+        margin-top: 2px;
+        color: #1f2937;
+        font-size: 16px;
+        font-weight: 700;
+        overflow-wrap: anywhere;
+    }
+
+    .vendor-payment-page .vendor-payment-action-btn {
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        background: #fff;
+        color: #374151;
+        box-shadow: none;
+        transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .vendor-payment-page .vendor-payment-action-btn:hover,
+    .vendor-payment-page .vendor-payment-action-btn:focus {
+        border-color: #9ca3af;
+        background: #f3f4f6;
+        color: #1f2937;
+        box-shadow: 0 0 0 2px rgba(107, 114, 128, 0.12);
+    }
+
+    .vendor-payment-page #vendor-payment-table_wrapper a[title="Download PDF Voucher"] {
+        border-color: #dbeafe !important;
+        background-color: #eff6ff !important;
+        color: #2563eb !important;
+        box-shadow: none !important;
+    }
+
+    .vendor-payment-page #vendor-payment-table_wrapper a[title="Download PDF Voucher"]:hover,
+    .vendor-payment-page #vendor-payment-table_wrapper a[title="Download PDF Voucher"]:focus {
+        border-color: #bfdbfe !important;
+        background-color: #dbeafe !important;
+        color: #1d4ed8 !important;
+    }
+
+    @media (max-width: 767.98px) {
+        .vendor-payment-overview .card-body {
+            padding: 14px;
+        }
+
+        .vendor-payment-chart {
+            height: 100px;
+        }
+    }
+</style>
+@endpush
+
 @section('content')
-<section class="section">
+<section class="section vendor-payment-page">
     <!-- Header Section -->
     <div class="section-header d-flex justify-content-between align-items-center mb-4">
         <div>
@@ -16,43 +141,44 @@
         </div>
     </div>
 
-    <!-- 3 KPI Cards -->
+    <!-- Payment overview -->
     <div class="row mb-4">
-        <div class="col-lg-4 col-md-6 col-12 mb-3">
-            <div class="card card-statistic-1 shadow-sm border-0" style="border-radius: 12px;">
-                <div class="card-icon bg-primary text-white">
-                    <i class="fas fa-receipt fa-2x"></i>
-                </div>
-                <div class="card-wrap">
-                    <div class="card-header"><h4 class="text-muted small text-uppercase font-weight-bold">Total Payments</h4></div>
-                    <div class="card-body font-weight-bold text-dark h4 mb-0">{{ number_format($summary['count']) }}</div>
-                    <small class="text-primary font-weight-bold"><i class="fas fa-file-invoice mr-1"></i> Vouchers Issued</small>
-                </div>
-            </div>
-        </div>
-        <div class="col-lg-4 col-md-6 col-12 mb-3">
-            <div class="card card-statistic-1 shadow-sm border-0" style="border-radius: 12px;">
-                <div class="card-icon bg-success text-white">
-                    <i class="fas fa-hand-holding-usd fa-2x"></i>
-                </div>
-                <div class="card-wrap">
-                    <div class="card-header"><h4 class="text-muted small text-uppercase font-weight-bold">Total Amount Paid</h4></div>
-                    <div class="card-body font-weight-bold text-dark h4 mb-0">{!! formatConverted($summary['total_amount']) !!}</div>
-                    <small class="text-success font-weight-bold"><i class="fas fa-check-circle mr-1"></i> Settled to Vendors</small>
-                </div>
-            </div>
-        </div>
-        <div class="col-lg-4 col-md-6 col-12 mb-3">
-            <div class="card card-statistic-1 shadow-sm border-0" style="border-radius: 12px;">
-                <div class="card-icon bg-info text-white">
-                    <i class="fas fa-calculator fa-2x"></i>
-                </div>
-                <div class="card-wrap">
-                    <div class="card-header"><h4 class="text-muted small text-uppercase font-weight-bold">Avg per Payment</h4></div>
-                    <div class="card-body font-weight-bold text-dark h4 mb-0">
-                        {!! formatConverted($summary['count'] > 0 ? round($summary['total_amount'] / $summary['count'], 2) : 0) !!}
+        <div class="col-12">
+            <div class="card vendor-payment-overview">
+                <div class="card-body">
+                    <div class="row align-items-center">
+                        <div class="col-lg-8 mb-4 mb-lg-0">
+                            <span class="vendor-payment-total-label">Total amount paid</span>
+                            <h2 class="vendor-payment-total">{!! formatConverted($summary['total_amount']) !!}</h2>
+                            <small class="text-muted">All recorded payments to vendors</small>
+                            @if($summary['total_amount'] > 0)
+                                <div class="vendor-payment-chart">
+                                    <canvas id="vendor-payment-total-chart" role="img"
+                                        aria-label="Chart showing the total amount paid to vendors"></canvas>
+                                </div>
+                            @else
+                                <p class="text-muted mb-0 mt-3">No vendor payments recorded yet.</p>
+                            @endif
+                        </div>
+                        <div class="col-lg-4">
+                            <div class="vendor-payment-quick-stat">
+                                <span class="vendor-payment-quick-stat-icon"><i class="fas fa-receipt"></i></span>
+                                <span>
+                                    <span class="vendor-payment-quick-stat-label">Total payments</span>
+                                    <strong class="vendor-payment-quick-stat-value">{{ number_format($summary['count']) }}</strong>
+                                </span>
+                            </div>
+                            <div class="vendor-payment-quick-stat">
+                                <span class="vendor-payment-quick-stat-icon"><i class="fas fa-calculator"></i></span>
+                                <span>
+                                    <span class="vendor-payment-quick-stat-label">Average payment</span>
+                                    <strong class="vendor-payment-quick-stat-value">
+                                        {!! formatConverted($summary['count'] > 0 ? round($summary['total_amount'] / $summary['count'], 2) : 0) !!}
+                                    </strong>
+                                </span>
+                            </div>
+                        </div>
                     </div>
-                    <small class="text-info font-weight-bold"><i class="fas fa-chart-bar mr-1"></i> Average Voucher Value</small>
                 </div>
             </div>
         </div>
@@ -82,7 +208,7 @@
                         <i class="fas fa-eye mr-1"></i> View
                     </a>
                     <a href="{{ route('admin.accounts.vendor-payments.record-payment') }}"
-                       class="btn btn-dark btn-sm font-weight-bold" style="border-radius:6px;">
+                       class="btn btn-white btn-sm font-weight-bold vendor-payment-action-btn">
                         <i class="fas fa-plus-circle mr-1"></i> Pay Vendor Invoice
                     </a>
                 </div>
@@ -140,6 +266,79 @@
 @push('scripts')
 {{ $dataTable->scripts(attributes: ['type' => 'module']) }}
 <script>
+    (function() {
+        var canvas = document.getElementById('vendor-payment-total-chart');
+        if (!canvas || typeof Chart === 'undefined') {
+            return;
+        }
+
+        var totalPaid = @json((float) $summary['total_amount']);
+
+        new Chart(canvas.getContext('2d'), {
+            type: 'horizontalBar',
+            data: {
+                labels: ['Paid to vendors'],
+                datasets: [{
+                    label: 'Total amount paid',
+                    data: [totalPaid],
+                    backgroundColor: 'rgba(37, 99, 235, 0.78)',
+                    borderColor: '#2563eb',
+                    borderWidth: 1,
+                    barThickness: 22,
+                    maxBarThickness: 26
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                legend: {
+                    display: false
+                },
+                animation: {
+                    duration: 900,
+                    easing: 'easeOutQuart'
+                },
+                tooltips: {
+                    callbacks: {
+                        label: function(item) {
+                            return 'Total paid: ' + Number(item.xLabel).toLocaleString(undefined, {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2
+                            });
+                        }
+                    }
+                },
+                scales: {
+                    xAxes: [{
+                        ticks: {
+                            beginAtZero: true,
+                            max: @json(max((float) $summary['total_amount'] * 1.15, 1)),
+                            maxTicksLimit: 5,
+                            callback: function(value) {
+                                var amount = Number(value);
+                                if (amount >= 1000000) {
+                                    return (amount / 1000000).toFixed(1) + 'm';
+                                }
+                                if (amount >= 1000) {
+                                    return (amount / 1000).toFixed(0) + 'k';
+                                }
+                                return amount.toLocaleString();
+                            }
+                        },
+                        gridLines: {
+                            color: 'rgba(31, 41, 55, 0.07)'
+                        }
+                    }],
+                    yAxes: [{
+                        gridLines: {
+                            display: false
+                        }
+                    }]
+                }
+            }
+        });
+    })();
+
     $(document).ready(function() {
         const table = window.LaravelDataTables["vendor-payment-table"];
 

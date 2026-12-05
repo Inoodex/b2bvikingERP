@@ -1,28 +1,34 @@
 @php
     $currencyIcon = $currencyIcon ?? optional($settings)->currency_icon ?? 'Tk';
     $sliders = collect($sliders ?? []);
+    $compact = $compact ?? false;
 @endphp
 
 @if ($sliders->isNotEmpty())
     <section class="w-full overflow-hidden bg-linear-to-br from-indigo-950 via-slate-900 to-slate-950 shadow-sm">
         <div class="relative" data-home-slider>
-            <div class="relative h-80 sm:h-105 lg:h-150 2xl:h-180">
+            <div class="relative {{ $compact ? 'h-64 sm:h-80 lg:h-[26rem]' : 'h-80 sm:h-105 lg:h-150 2xl:h-180' }}">
                 @foreach ($sliders as $index => $slider)
+                    @php
+                        $bannerExists = $slider->banner && Storage::disk('public')->exists($slider->banner);
+                    @endphp
                     <div
                         class="absolute inset-0 transition-opacity duration-700 {{ $index === 0 ? 'opacity-100' : 'opacity-0 pointer-events-none' }}"
                         data-slide="{{ $index }}"
                         aria-hidden="{{ $index === 0 ? 'false' : 'true' }}">
                         <div class="h-full w-full">
                             <div class="mx-auto flex h-full group relative w-full flex-col items-center gap-6">
-                                <div class="flex w-full h-full items-center justify-center">
-                                    <img src="{{ $slider->banner ? Storage::url($slider->banner) : asset('uploads/default.png') }}"
+                                @if ($bannerExists)
+                                    <div class="flex w-full h-full items-center justify-center">
+                                        <img src="{{ Storage::url($slider->banner) }}"
                                         alt="{{ $slider->title }}"
                                         class="h-full w-full object-cover lg:group-hover:brightness-50 brightness-50 transition duration-300" />
-                                </div>
+                                    </div>
+                                @endif
                                 <div class="w-full absolute z-10 top-[50%] px-4 sm:px-8 lg:px-0 lg:left-20 xl:left-40 2xl:left-80 translate-y-[-50%] text-center text-white lg:text-left">
                                     <div class=''>
                                             <p class="text-[11px] font-semibold uppercase tracking-[0.28em] text-indigo-200">Featured</p>
-                                        <h2 class="mt-3 text-3xl font-semibold leading-tight text-white sm:text-4xl lg:text-5xl">
+                                        <h2 class="mt-3 {{ $compact ? 'max-w-3xl text-2xl sm:text-3xl lg:text-4xl' : 'text-3xl sm:text-4xl lg:text-5xl' }} font-semibold leading-tight text-white">
                                             "{{ $slider->title }}"
                                         </h2>
                                         @if (!empty($slider->description))

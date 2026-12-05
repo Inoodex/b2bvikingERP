@@ -1,6 +1,95 @@
 /* =============================================
    CUSTOM CSS - Complete Mobile Responsive
    ============================================= */
+
+/* Master layout styles */
+@media (min-width: 768px) {
+    .main-wrapper.container {
+        max-width: 100% !important;
+        width: 100% !important;
+        padding: 0 !important;
+    }
+}
+
+@keyframes bell-shake {
+    0% {
+        transform: rotate(0);
+    }
+
+    15% {
+        transform: rotate(5deg);
+    }
+
+    30% {
+        transform: rotate(-5deg);
+    }
+
+    45% {
+        transform: rotate(4deg);
+    }
+
+    60% {
+        transform: rotate(-4deg);
+    }
+
+    75% {
+        transform: rotate(2deg);
+    }
+
+    85% {
+        transform: rotate(-2deg);
+    }
+
+    100% {
+        transform: rotate(0);
+    }
+}
+
+.shake {
+    animation: bell-shake 0.5s cubic-bezier(.36, .07, .19, .97) both infinite;
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+    perspective: 1000px;
+}
+
+.swal2-container {
+    z-index: 10000000 !important;
+}
+
+.table thead th,
+.table thead th *,
+.dataTable thead th,
+.dataTable thead th *,
+table.dataTable thead th,
+table.dataTable thead th *,
+table[id$="-table"] thead th,
+table[id$="-table"] thead th * {
+    color: #ffffff !important;
+}
+
+table.dataTable thead .sorting:before,
+table.dataTable thead .sorting_asc:before,
+table.dataTable thead .sorting_desc:before,
+table.dataTable thead .sorting:after,
+table.dataTable thead .sorting_asc:after,
+table.dataTable thead .sorting_desc:after,
+.dataTable thead .sorting:before,
+.dataTable thead .sorting_asc:before,
+.dataTable thead .sorting_desc:before,
+.dataTable thead .sorting:after,
+.dataTable thead .sorting_asc:after,
+.dataTable thead .sorting_desc:after {
+    color: #ffffff !important;
+    opacity: 0.75 !important;
+}
+
+table.dataTable thead .sorting_asc:before,
+table.dataTable thead .sorting_desc:after,
+.dataTable thead .sorting_asc:before,
+.dataTable thead .sorting_desc:after {
+    opacity: 1 !important;
+}
+
 :root {
     --theme-orange: #f97316;
     --theme-red: #dc2626;
@@ -1655,15 +1744,24 @@ select:not([multiple]):not([size]):focus {
 
 /* Select2 Dropdown Arrow Upgrade */
 .select2-container--default .select2-selection--single .select2-selection__arrow {
-    height: 100% !important;
+    position: absolute !important;
+    top: 0 !important;
+    bottom: 0 !important;
     right: 8px !important;
-    width: 20px !important;
+    width: 22px !important;
+    height: 100% !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
+    transform: none !important;
+}
+
+.select2-container--default .select2-selection--single .select2-selection__arrow::after {
+    display: none !important;
 }
 
 .select2-container--default .select2-selection--single .select2-selection__arrow b {
+    display: block !important;
     border: none !important;
     width: 14px !important;
     height: 14px !important;
@@ -1812,15 +1910,24 @@ select:not([multiple]):not([size]):focus {
 
 /* Select2 Dropdown Arrow Upgrade */
 .select2-container--default .select2-selection--single .select2-selection__arrow {
-    height: 100% !important;
+    position: absolute !important;
+    top: 0 !important;
+    bottom: 0 !important;
     right: 8px !important;
-    width: 20px !important;
+    width: 22px !important;
+    height: 100% !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
+    transform: none !important;
+}
+
+.select2-container--default .select2-selection--single .select2-selection__arrow::after {
+    display: none !important;
 }
 
 .select2-container--default .select2-selection--single .select2-selection__arrow b {
+    display: block !important;
     border: none !important;
     width: 14px !important;
     height: 14px !important;
@@ -2123,6 +2230,7 @@ input[type="date"].form-control-sm:focus {
 }
 
 @media (max-width: 767.98px) {
+
     .dataTables_wrapper .dataTables_filter input,
     .dataTables_wrapper .dt-search input,
     .dt-container .dt-search input {
@@ -2166,8 +2274,8 @@ textarea:hover,
 #app,
 .main-wrapper,
 .main-content,
-.main-content > .section,
-.main-content .row > [class*="col-"],
+.main-content>.section,
+.main-content .row>[class*="col-"],
 .main-content .card,
 .main-content .card-body,
 .form-control,
@@ -2222,4 +2330,110 @@ select.form-control-sm:not([multiple]):not([size]) {
     background-position: right 10px center !important;
     background-size: 18px 18px !important;
     padding-right: 36px !important;
+}
+
+.select2-container--default .select2-selection--single .select2-selection__arrow {
+    right: 8px !important;
+    width: 22px !important;
+}
+
+.select2-container--default .select2-selection--single .select2-selection__arrow b {
+    width: 18px !important;
+    height: 18px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='2.8' stroke='%23475569'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m5 9 7 7 7-7'/%3E%3C/svg%3E") !important;
+}
+
+.select2-container--default:hover .select2-selection--single .select2-selection__arrow b,
+.select2-container--default.select2-container--focus .select2-selection--single .select2-selection__arrow b,
+.select2-container--default.select2-container--open .select2-selection--single .select2-selection__arrow b {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='2.8' stroke='%23dc2626'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m5 9 7 7 7-7'/%3E%3C/svg%3E") !important;
+}
+
+/* Sidebar links should not get an underline on hover or focus. */
+.main-sidebar .sidebar-menu a,
+.main-sidebar .sidebar-menu a:hover,
+.main-sidebar .sidebar-menu a:focus,
+.main-sidebar .sidebar-menu a:active,
+.main-sidebar .sidebar-menu a span,
+.main-sidebar .sidebar-menu a:hover span,
+.main-sidebar .sidebar-menu a:focus span,
+.main-sidebar .sidebar-menu a:active span {
+    text-decoration: none !important;
+    text-decoration-line: none !important;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
+}
+
+.main-sidebar .sidebar-menu li,
+.main-sidebar .sidebar-menu li a,
+.main-sidebar .sidebar-menu li a::before,
+.main-sidebar .sidebar-menu li a::after,
+.main-sidebar .sidebar-menu li a span,
+.main-sidebar .sidebar-menu li a span::before,
+.main-sidebar .sidebar-menu li a span::after {
+    text-decoration: none !important;
+    border: 0 !important;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
+}
+
+/* Custom modern sidebar: remove every underline/decoration state. */
+.app-sidebar a,
+.app-sidebar a:hover,
+.app-sidebar a:focus,
+.app-sidebar a:active,
+.app-sidebar a:visited,
+.app-sidebar a *,
+.app-sidebar a:hover *,
+.app-sidebar a:focus *,
+.app-sidebar a:active *,
+.app-sidebar a:visited * {
+    text-decoration: none !important;
+    text-decoration-line: none !important;
+    text-decoration-style: solid !important;
+    border-bottom: 0 !important;
+    outline: 0 !important;
+}
+
+.main-footer .footer-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 20px;
+    width: 100%;
+    min-width: 0;
+}
+
+.main-footer .footer-left,
+.main-footer .footer-center,
+.main-footer .footer-right {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.main-footer .footer-center {
+    text-align: center;
+}
+
+.main-footer .footer-right {
+    text-align: right;
+}
+
+.main-footer .footer-copyright {
+    display: block;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 767.98px) {
+    .main-footer .footer-inner {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .main-footer .footer-left,
+    .main-footer .footer-center,
+    .main-footer .footer-right {
+        text-align: center;
+    }
 }
